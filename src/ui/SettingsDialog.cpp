@@ -274,3 +274,13 @@ void SettingsDialog::onApplyClicked()
 {
     saveSettings();
 }
+
+void SettingsDialog::showAudioVideoTab()
+{
+    if (m_tabWidget && m_audioVideoTab) {
+        m_tabWidget->setCurrentWidget(m_audioVideoTab);
+        this->show();
+        this->raise();
+        this->activateWindow();
+    }
+}

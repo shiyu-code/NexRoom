@@ -97,6 +97,11 @@ void MeetingWidget::setupControlBar()
     m_chatButton->setToolTip(tr("聊天"));
     m_chatButton->setText("💬");
 
+    m_inviteButton = new QPushButton();
+    m_inviteButton->setObjectName("controlButton");
+    m_inviteButton->setToolTip(tr("邀请"));
+    m_inviteButton->setText("🔗");
+
     m_recordingButton = new QPushButton();
     m_recordingButton->setObjectName("controlButton");
     m_recordingButton->setCheckable(true);
@@ -120,6 +125,7 @@ void MeetingWidget::setupControlBar()
     m_controlLayout->addWidget(m_videoButton);
     m_controlLayout->addWidget(m_screenShareButton);
     m_controlLayout->addWidget(m_chatButton);
+    m_controlLayout->addWidget(m_inviteButton);
     m_controlLayout->addWidget(m_recordingButton);
     m_controlLayout->addWidget(m_settingsButton);
     m_controlLayout->addStretch();
@@ -133,6 +139,7 @@ void MeetingWidget::setupControlBar()
     connect(m_recordingButton, &QPushButton::clicked, this, &MeetingWidget::onRecordingButtonClicked);
     connect(m_settingsButton, &QPushButton::clicked, this, &MeetingWidget::onSettingsButtonClicked);
     connect(m_leaveButton, &QPushButton::clicked, this, &MeetingWidget::onLeaveButtonClicked);
+    connect(m_inviteButton, &QPushButton::clicked, this, &MeetingWidget::onInviteButtonClicked);
 }
 
 void MeetingWidget::setLayoutMode(LayoutMode mode)
@@ -289,6 +296,64 @@ void MeetingWidget::applyTheme()
     setStyleSheet(ThemeManager::instance().getMeetingWidgetStyleSheet());
 }
 
+void MeetingWidget::setAudioMuted(bool muted)
+{
+    m_isAudioMuted = muted;
+    if (m_audioButton) {
+        m_audioButton->setChecked(muted);
+        if (muted) {
+            m_audioButton->setText("🔇");
+            m_audioButton->setToolTip(tr("取消静音"));
+        } else {
+            m_audioButton->setText("🎤");
+            m_audioButton->setToolTip(tr("静音"));
+        }
+    }
+}
+
+void MeetingWidget::setVideoMuted(bool muted)
+{
+    m_isVideoMuted = muted;
+    if (m_videoButton) {
+        m_videoButton->setChecked(muted);
+        if (muted) {
+            m_videoButton->setText("📷");
+            m_videoButton->setToolTip(tr("开启摄像头"));
+        } else {
+            m_videoButton->setText("📹");
+            m_videoButton->setToolTip(tr("关闭摄像头"));
+        }
+    }
+}
+
+void MeetingWidget::setScreenSharing(bool sharing)
+{
+    m_isScreenSharing = sharing;
+    if (m_screenShareButton) {
+        m_screenShareButton->setChecked(sharing);
+        if (sharing) {
+            m_screenShareButton->setToolTip(tr("停止共享"));
+            setLayoutMode(ScreenShareMode);
+        } else {
+            m_screenShareButton->setToolTip(tr("共享屏幕"));
+            setLayoutMode(GridMode);
+        }
+    }
+}
+
+void MeetingWidget::setRecording(bool recording)
+{
+    m_isRecording = recording;
+    if (m_recordingButton) {
+        m_recordingButton->setChecked(recording);
+        if (recording) {
+            m_recordingButton->setToolTip(tr("停止录制"));
+        } else {
+            m_recordingButton->setToolTip(tr("开始录制"));
+        }
+    }
+}
+
 void MeetingWidget::onAudioButtonClicked()
 {
     m_isAudioMuted = !m_isAudioMuted;
@@ -364,4 +429,9 @@ void MeetingWidget::onSettingsButtonClicked()
 void MeetingWidget::onLeaveButtonClicked()
 {
     emit leaveMeetingRequested();
+}
+
+void MeetingWidget::onInviteButtonClicked()
+{
+    emit inviteRequested();
 }

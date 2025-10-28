@@ -136,6 +136,12 @@ void ChatWidget::clearMessages()
     m_chatLayout->addStretch();
 }
 
+void ChatWidget::setCurrentUserInfo(const QString &userId, const QString &userName)
+{
+    m_currentUserId = userId;
+    m_currentUserName = userName;
+}
+
 void ChatWidget::addMessageWidget(const ChatMessage &message)
 {
     // Remove stretch before adding new message

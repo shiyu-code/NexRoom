@@ -36,6 +36,8 @@ set(SOURCES
     src/ui/MainWindow.cpp
     src/ui/MeetingWidget.cpp
     src/ui/ChatWidget.cpp
+    src/ui/JoinMeetingDialog.cpp
+    src/ui/InviteDialog.cpp
     src/ui/SettingsDialog.cpp
     src/core/MeetingManager.cpp
     src/media/AudioVideoEngine.cpp
@@ -49,6 +51,8 @@ set(HEADERS
     src/ui/MainWindow.h
     src/ui/MeetingWidget.h
     src/ui/ChatWidget.h
+    src/ui/JoinMeetingDialog.h
+    src/ui/InviteDialog.h
     src/ui/SettingsDialog.h
     src/core/MeetingManager.h
     src/media/AudioVideoEngine.h

@@ -24,6 +24,9 @@ MeetingManager::MeetingManager(QObject *parent)
     , m_isRecording(false)
     , m_isHost(false)
     , m_maxParticipants(50)
+    , m_autoConnectAudio(true)
+    , m_enableCameraOnJoin(false)
+    , m_unmuteMicOnJoin(false)
 {
     initializeComponents();
     
@@ -201,6 +204,14 @@ bool MeetingManager::joinMeeting(const QString &meetingId, const QString &passwo
     m_isInMeeting = true;
     m_isHost = false;
     
+    // Apply initial AV preferences to local state prior to joining
+    if (m_autoConnectAudio) {
+        m_isAudioMuted = !m_unmuteMicOnJoin;
+    } else {
+        m_isAudioMuted = true;
+    }
+    m_isVideoMuted = !m_enableCameraOnJoin;
+
     // Add self as participant
     ParticipantInfo selfInfo;
     selfInfo.userId = m_currentUserId;
@@ -214,11 +225,24 @@ bool MeetingManager::joinMeeting(const QString &meetingId, const QString &passwo
     
     m_participants[m_currentUserId] = selfInfo;
     
-    // Start audio/video engine
+    // Start/stop audio/video engine according to preferences
     if (m_audioVideoEngine) {
-        m_audioVideoEngine->startLocalAudio();
-        m_audioVideoEngine->startLocalVideo();
+        if (m_autoConnectAudio) {
+            m_audioVideoEngine->startLocalAudio();
+        } else {
+            m_audioVideoEngine->stopLocalAudio();
+        }
+
+        if (m_enableCameraOnJoin) {
+            m_audioVideoEngine->startLocalVideo();
+        } else {
+            m_audioVideoEngine->stopLocalVideo();
+        }
     }
+
+    // Sync AV mute states to engine/network/UI
+    setAudioMuted(m_isAudioMuted);
+    setVideoMuted(m_isVideoMuted);
     
     // Join network session
     if (m_networkManager) {
@@ -323,6 +347,56 @@ void MeetingManager::toggleVideo()
     }
     
     emit videoStateChanged(m_isVideoMuted);
+}
+
+void MeetingManager::setAudioMuted(bool muted)
+{
+    m_isAudioMuted = muted;
+    if (m_audioVideoEngine) {
+        m_audioVideoEngine->muteLocalAudio(m_isAudioMuted);
+    }
+    if (m_participants.contains(m_currentUserId)) {
+        m_participants[m_currentUserId].isAudioMuted = m_isAudioMuted;
+    }
+    if (m_networkManager) {
+        m_networkManager->sendAudioVideoState(!m_isAudioMuted, !m_isVideoMuted, m_isAudioMuted);
+    }
+    emit audioStateChanged(m_isAudioMuted);
+}
+
+void MeetingManager::setVideoMuted(bool muted)
+{
+    if (!m_audioVideoEngine) {
+        qWarning() << "AudioVideoEngine not initialized";
+        return;
+    }
+    m_isVideoMuted = muted;
+    m_audioVideoEngine->setLocalVideoEnabled(!m_isVideoMuted);
+    if (m_networkManager) {
+        m_networkManager->sendAudioVideoState(!m_isAudioMuted, !m_isVideoMuted, m_isAudioMuted);
+    }
+    emit videoStateChanged(m_isVideoMuted);
+}
+
+void MeetingManager::setUserName(const QString &name)
+{
+    if (name.isEmpty() || name == m_userName) return;
+    m_userName = name;
+}
+
+void MeetingManager::setAutoConnectAudio(bool enabled)
+{
+    m_autoConnectAudio = enabled;
+}
+
+void MeetingManager::setEnableCameraOnJoin(bool enabled)
+{
+    m_enableCameraOnJoin = enabled;
+}
+
+void MeetingManager::setUnmuteMicOnJoin(bool enabled)
+{
+    m_unmuteMicOnJoin = enabled;
 }
 
 void MeetingManager::toggleScreenShare()

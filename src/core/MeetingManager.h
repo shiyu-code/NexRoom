@@ -56,11 +56,19 @@ public:
     MeetingInfo getCurrentMeetingInfo() const { return m_currentMeetingInfo; }
     QList<ParticipantInfo> getParticipants() const { return m_participants.values(); }
     int getParticipantCount() const { return m_participants.size(); }
+    QString getCurrentUserId() const { return m_currentUserId; }
+    QString getCurrentUserName() const { return m_userName; }
 
     // Audio/Video controls
     void toggleAudio();
     void toggleVideo();
     void toggleScreenShare();
+    void setAudioMuted(bool muted);
+    void setVideoMuted(bool muted);
+    void setUserName(const QString &name);
+    void setAutoConnectAudio(bool enabled);
+    void setEnableCameraOnJoin(bool enabled);
+    void setUnmuteMicOnJoin(bool enabled);
     bool isAudioMuted() const { return m_isAudioMuted; }
     bool isVideoMuted() const { return m_isVideoMuted; }
     bool isScreenSharing() const { return m_isScreenSharing; }
@@ -156,6 +164,11 @@ private:
     QString m_userName;
     QString m_userAvatar;
     int m_maxParticipants;
+
+    // Join preferences
+    bool m_autoConnectAudio;
+    bool m_enableCameraOnJoin;
+    bool m_unmuteMicOnJoin;
 };
 
 #endif // MEETINGMANAGER_H

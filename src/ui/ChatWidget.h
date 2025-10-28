@@ -31,6 +31,7 @@ public:
     void addMessage(const ChatMessage &message);
     void addSystemMessage(const QString &message);
     void clearMessages();
+    void setCurrentUserInfo(const QString &userId, const QString &userName);
 
 signals:
     void messageSent(const QString &message);

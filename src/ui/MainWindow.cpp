@@ -2,6 +2,8 @@
 #include "MeetingWidget.h"
 #include "ChatWidget.h"
 #include "SettingsDialog.h"
+#include "JoinMeetingDialog.h"
+#include "InviteDialog.h"
 #include "../core/MeetingManager.h"
 #include "../utils/ThemeManager.h"
 
@@ -39,6 +41,8 @@ MainWindow::MainWindow(QWidget *parent)
     , m_meetingPage(nullptr)
     , m_meetingWidget(nullptr)
     , m_chatWidget(nullptr)
+    , m_inviteDialog(nullptr)
+    , m_joinDialog(nullptr)
     , m_settingsDialog(nullptr)
     , m_systemTray(nullptr)
     , m_trayIcon(nullptr)
@@ -50,6 +54,17 @@ MainWindow::MainWindow(QWidget *parent)
     setupSystemTray();
     // Initialize core components before establishing connections
     m_meetingManager = new MeetingManager(this);
+    // Apply persisted user preferences (name and join options)
+    {
+        QSettings settings;
+        const QString persistedName = settings.value("userName").toString();
+        if (!persistedName.isEmpty()) {
+            m_meetingManager->setUserName(persistedName);
+        }
+        m_meetingManager->setAutoConnectAudio(settings.value("join/autoConnectAudio", true).toBool());
+        m_meetingManager->setEnableCameraOnJoin(settings.value("join/enableCameraOnJoin", false).toBool());
+        m_meetingManager->setUnmuteMicOnJoin(settings.value("join/enableMicOnJoin", false).toBool());
+    }
     setupConnections();
     setupAnimations();
     
@@ -314,10 +329,51 @@ void MainWindow::setupConnections()
         connect(m_meetingWidget, &MeetingWidget::chatToggled, this, [this]() {
             if (m_chatWidget) m_chatWidget->setVisible(!m_chatWidget->isVisible());
         });
+
+        // 邀请弹窗
+        connect(m_meetingWidget, &MeetingWidget::inviteRequested, this, [this]() {
+            if (!m_meetingManager) return;
+            const auto info = m_meetingManager->getCurrentMeetingInfo();
+            const QString inviter = m_meetingManager->getCurrentUserName();
+            const QString topic = info.meetingName.isEmpty() ? tr("会议") : info.meetingName;
+            const QDateTime time = info.startTime.isValid() ? info.startTime : QDateTime::currentDateTime();
+            const QString id = m_meetingManager->getCurrentMeetingId();
+            const QString link = QString("https://nexroom.app/join/%1").arg(id);
+
+            if (!m_inviteDialog) {
+                m_inviteDialog = new InviteDialog(this);
+            }
+            m_inviteDialog->setInviteDetails(inviter, topic, time, id, link);
+            m_inviteDialog->show();
+            m_inviteDialog->raise();
+            m_inviteDialog->activateWindow();
+        });
     }
 
     // MeetingManager -> ChatWidget display incoming messages
     if (m_meetingManager) {
+        // 同步参与者变化到会议视频区
+        connect(m_meetingManager, &MeetingManager::participantJoined, this,
+                [this](const ParticipantInfo &p){ if (m_meetingWidget) m_meetingWidget->addParticipant(p.userId, p.userName); });
+        connect(m_meetingManager, &MeetingManager::participantLeft, this,
+                [this](const QString &userId){ if (m_meetingWidget) m_meetingWidget->removeParticipant(userId); });
+        connect(m_meetingManager, &MeetingManager::participantVideoChanged, this,
+                [this](const QString &userId, bool muted){ if (m_meetingWidget) m_meetingWidget->updateParticipantVideo(userId, !muted); });
+        connect(m_meetingManager, &MeetingManager::participantAudioChanged, this,
+                [this](const QString &userId, bool muted){ if (m_meetingWidget) m_meetingWidget->updateParticipantAudio(userId, muted); });
+
+        // 本地音视频与共享/录制状态 -> 更新控制栏按钮状态
+        connect(m_meetingManager, &MeetingManager::audioStateChanged, this,
+                [this](bool muted){ if (m_meetingWidget) m_meetingWidget->setAudioMuted(muted); });
+        connect(m_meetingManager, &MeetingManager::videoStateChanged, this,
+                [this](bool muted){ if (m_meetingWidget) m_meetingWidget->setVideoMuted(muted); });
+        connect(m_meetingManager, &MeetingManager::screenShareStateChanged, this,
+                [this](bool sharing){ if (m_meetingWidget) m_meetingWidget->setScreenSharing(sharing); });
+        connect(m_meetingManager, &MeetingManager::recordingStarted, this,
+                [this](){ if (m_meetingWidget) m_meetingWidget->setRecording(true); });
+        connect(m_meetingManager, &MeetingManager::recordingStopped, this,
+                [this](){ if (m_meetingWidget) m_meetingWidget->setRecording(false); });
+
         connect(m_meetingManager, &MeetingManager::chatMessageReceived, this,
                 [this](const QString &userId, const QString &message, const QDateTime &timestamp) {
             if (!m_chatWidget) return;
@@ -435,8 +491,47 @@ void MainWindow::onQuickMeetingClicked()
 
 void MainWindow::onJoinMeetingClicked()
 {
-    // Show join meeting dialog
-    // TODO: Implement join meeting dialog
+    if (!m_joinDialog) {
+        m_joinDialog = new JoinMeetingDialog(this);
+    }
+
+    // When user clicks join
+    connect(m_joinDialog, &JoinMeetingDialog::joinRequested, this, [this]() {
+        if (!m_meetingManager) return;
+
+        // Apply user name (and persist handled by dialog)
+        const QString name = m_joinDialog->userName();
+        if (!name.isEmpty()) {
+            m_meetingManager->setUserName(name);
+        }
+
+        const QString id = m_joinDialog->meetingId();
+        if (id.isEmpty()) return;
+
+        // Apply join preferences to manager before joining
+        m_meetingManager->setAutoConnectAudio(m_joinDialog->autoConnectAudio());
+        m_meetingManager->setEnableCameraOnJoin(m_joinDialog->enableCameraOnJoin());
+        m_meetingManager->setUnmuteMicOnJoin(m_joinDialog->enableMicOnJoin());
+
+        // Join meeting via manager
+        if (m_meetingManager->joinMeeting(id)) {
+            m_currentMeetingId = id;
+            m_isInMeeting = true;
+
+            // Persist beauty preference (placeholder)
+            QSettings settings;
+            settings.setValue("enableBeauty", m_joinDialog->enableBeautyOnJoin());
+
+            switchToPage(MeetingPage);
+            onMeetingStarted();
+        } else {
+            QMessageBox::warning(this, tr("加入会议失败"), tr("请检查会议号或网络连接后重试"));
+        }
+    }, Qt::UniqueConnection);
+
+    m_joinDialog->show();
+    m_joinDialog->raise();
+    m_joinDialog->activateWindow();
 }
 
 void MainWindow::onScheduleMeetingClicked()
@@ -462,6 +557,26 @@ void MainWindow::onSettingsClicked()
 void MainWindow::onMeetingStarted()
 {
     setWindowTitle(QString("NexRoom - 会议中 (%1)").arg(m_currentMeetingId));
+
+    // 同步聊天用户身份（使用 MeetingManager 的当前用户信息）
+    if (m_meetingManager && m_chatWidget) {
+        m_chatWidget->setCurrentUserInfo(m_meetingManager->getCurrentUserId(), m_meetingManager->getCurrentUserName());
+    }
+
+    // 将当前参与者列表同步到会议视频区（包括本地用户）
+    if (m_meetingManager && m_meetingWidget) {
+        const auto participants = m_meetingManager->getParticipants();
+        for (const auto &p : participants) {
+            m_meetingWidget->addParticipant(p.userId, p.userName);
+            m_meetingWidget->updateParticipantVideo(p.userId, !p.isVideoMuted);
+            m_meetingWidget->updateParticipantAudio(p.userId, p.isAudioMuted);
+        }
+        // 初始化本地按钮状态一致性
+        m_meetingWidget->setAudioMuted(m_meetingManager->isAudioMuted());
+        m_meetingWidget->setVideoMuted(m_meetingManager->isVideoMuted());
+        m_meetingWidget->setScreenSharing(m_meetingManager->isScreenSharing());
+        m_meetingWidget->setRecording(m_meetingManager->isRecording());
+    }
 }
 
 void MainWindow::onMeetingEnded()

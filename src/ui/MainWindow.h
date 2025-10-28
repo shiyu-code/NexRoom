@@ -26,6 +26,7 @@ QT_END_NAMESPACE
 class MeetingWidget;
 class ChatWidget;
 class SettingsDialog;
+class InviteDialog;
 class SystemTray;
 class MeetingManager;
 
@@ -94,6 +95,8 @@ private:
     QWidget *m_meetingPage;
     MeetingWidget *m_meetingWidget;
     ChatWidget *m_chatWidget;
+    InviteDialog *m_inviteDialog;
+    class JoinMeetingDialog *m_joinDialog;
     
     // Settings
     SettingsDialog *m_settingsDialog;

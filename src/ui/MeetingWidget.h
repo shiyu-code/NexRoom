@@ -30,6 +30,10 @@ public:
     void removeParticipant(const QString &userId);
     void updateParticipantVideo(const QString &userId, bool enabled);
     void updateParticipantAudio(const QString &userId, bool muted);
+    void setAudioMuted(bool muted);
+    void setVideoMuted(bool muted);
+    void setScreenSharing(bool sharing);
+    void setRecording(bool recording);
 
 signals:
     void audioToggled();
@@ -39,6 +43,7 @@ signals:
     void recordingToggled();
     void settingsRequested();
     void leaveMeetingRequested();
+    void inviteRequested();
 
 private slots:
     void onAudioButtonClicked();
@@ -48,6 +53,7 @@ private slots:
     void onRecordingButtonClicked();
     void onSettingsButtonClicked();
     void onLeaveButtonClicked();
+    void onInviteButtonClicked();
 
 private:
     void setupUI();
@@ -68,6 +74,7 @@ private:
     QPushButton *m_videoButton;
     QPushButton *m_screenShareButton;
     QPushButton *m_chatButton;
+    QPushButton *m_inviteButton;
     QPushButton *m_recordingButton;
     QPushButton *m_settingsButton;
     QPushButton *m_leaveButton;

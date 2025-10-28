@@ -21,6 +21,10 @@ public:
     explicit SettingsDialog(QWidget *parent = nullptr);
     ~SettingsDialog();
 
+public:
+    // Jump to Audio/Video tab for quick access from other dialogs
+    void showAudioVideoTab();
+
 private slots:
     void onOkClicked();
     void onCancelClicked();
