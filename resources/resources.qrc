@@ -1,0 +1,17 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource>
+        <file>icons/app_icon.png</file>
+        <file>icons/video_on.png</file>
+        <file>icons/video_off.png</file>
+        <file>icons/audio_on.png</file>
+        <file>icons/audio_off.png</file>
+        <file>icons/screen_share.png</file>
+        <file>icons/chat.png</file>
+        <file>icons/record.png</file>
+        <file>icons/settings.png</file>
+        <file>icons/leave.png</file>
+        <file>icons/minimize.png</file>
+        <file>icons/close.png</file>
+    </qresource>
+</RCC>

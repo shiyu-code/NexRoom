@@ -1,0 +1,367 @@
+#include "MeetingWidget.h"
+#include "../utils/ThemeManager.h"
+
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QGridLayout>
+#include <QPushButton>
+#include <QLabel>
+#include <QFrame>
+#include <QScrollArea>
+#include <QIcon>
+#include <QPixmap>
+#include <QPainter>
+#include <QtMath>
+
+MeetingWidget::MeetingWidget(QWidget *parent)
+    : QWidget(parent)
+    , m_mainLayout(nullptr)
+    , m_videoArea(nullptr)
+    , m_videoContainer(nullptr)
+    , m_videoLayout(nullptr)
+    , m_controlBar(nullptr)
+    , m_controlLayout(nullptr)
+    , m_layoutMode(GridMode)
+    , m_isAudioMuted(false)
+    , m_isVideoMuted(false)
+    , m_isScreenSharing(false)
+    , m_isRecording(false)
+{
+    setObjectName("meetingWidget");
+    setupUI();
+    applyTheme();
+}
+
+MeetingWidget::~MeetingWidget()
+{
+}
+
+void MeetingWidget::setupUI()
+{
+    m_mainLayout = new QVBoxLayout(this);
+    m_mainLayout->setContentsMargins(0, 0, 0, 0);
+    m_mainLayout->setSpacing(0);
+
+    // Video area
+    m_videoArea = new QScrollArea();
+    m_videoArea->setWidgetResizable(true);
+    m_videoArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_videoArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    m_videoContainer = new QWidget();
+    m_videoLayout = new QGridLayout(m_videoContainer);
+    m_videoLayout->setSpacing(8);
+    m_videoLayout->setContentsMargins(8, 8, 8, 8);
+
+    m_videoArea->setWidget(m_videoContainer);
+
+    // Control bar
+    setupControlBar();
+
+    // Add to main layout
+    m_mainLayout->addWidget(m_videoArea, 1);
+    m_mainLayout->addWidget(m_controlBar);
+}
+
+void MeetingWidget::setupControlBar()
+{
+    m_controlBar = new QWidget();
+    m_controlBar->setObjectName("controlBar");
+    m_controlBar->setFixedHeight(80);
+
+    m_controlLayout = new QHBoxLayout(m_controlBar);
+    m_controlLayout->setContentsMargins(20, 20, 20, 20);
+    m_controlLayout->setSpacing(15);
+
+    // Create control buttons
+    m_audioButton = new QPushButton();
+    m_audioButton->setObjectName("controlButton");
+    m_audioButton->setCheckable(true);
+    m_audioButton->setToolTip(tr("静音/取消静音"));
+    m_audioButton->setText("🎤");
+
+    m_videoButton = new QPushButton();
+    m_videoButton->setObjectName("controlButton");
+    m_videoButton->setCheckable(true);
+    m_videoButton->setToolTip(tr("开启/关闭摄像头"));
+    m_videoButton->setText("📹");
+
+    m_screenShareButton = new QPushButton();
+    m_screenShareButton->setObjectName("controlButton");
+    m_screenShareButton->setCheckable(true);
+    m_screenShareButton->setToolTip(tr("共享屏幕"));
+    m_screenShareButton->setText("🖥️");
+
+    m_chatButton = new QPushButton();
+    m_chatButton->setObjectName("controlButton");
+    m_chatButton->setToolTip(tr("聊天"));
+    m_chatButton->setText("💬");
+
+    m_recordingButton = new QPushButton();
+    m_recordingButton->setObjectName("controlButton");
+    m_recordingButton->setCheckable(true);
+    m_recordingButton->setToolTip(tr("录制"));
+    m_recordingButton->setText("⏺️");
+
+    m_settingsButton = new QPushButton();
+    m_settingsButton->setObjectName("controlButton");
+    m_settingsButton->setToolTip(tr("设置"));
+    m_settingsButton->setText("⚙️");
+
+    m_leaveButton = new QPushButton();
+    m_leaveButton->setObjectName("controlButton");
+    m_leaveButton->setToolTip(tr("离开会议"));
+    m_leaveButton->setText("📞");
+    m_leaveButton->setStyleSheet("QPushButton { background-color: #ff4d4f; color: white; }");
+
+    // Add buttons to layout
+    m_controlLayout->addStretch();
+    m_controlLayout->addWidget(m_audioButton);
+    m_controlLayout->addWidget(m_videoButton);
+    m_controlLayout->addWidget(m_screenShareButton);
+    m_controlLayout->addWidget(m_chatButton);
+    m_controlLayout->addWidget(m_recordingButton);
+    m_controlLayout->addWidget(m_settingsButton);
+    m_controlLayout->addStretch();
+    m_controlLayout->addWidget(m_leaveButton);
+
+    // Connect signals
+    connect(m_audioButton, &QPushButton::clicked, this, &MeetingWidget::onAudioButtonClicked);
+    connect(m_videoButton, &QPushButton::clicked, this, &MeetingWidget::onVideoButtonClicked);
+    connect(m_screenShareButton, &QPushButton::clicked, this, &MeetingWidget::onScreenShareButtonClicked);
+    connect(m_chatButton, &QPushButton::clicked, this, &MeetingWidget::onChatButtonClicked);
+    connect(m_recordingButton, &QPushButton::clicked, this, &MeetingWidget::onRecordingButtonClicked);
+    connect(m_settingsButton, &QPushButton::clicked, this, &MeetingWidget::onSettingsButtonClicked);
+    connect(m_leaveButton, &QPushButton::clicked, this, &MeetingWidget::onLeaveButtonClicked);
+}
+
+void MeetingWidget::setLayoutMode(LayoutMode mode)
+{
+    if (m_layoutMode == mode) {
+        return;
+    }
+
+    m_layoutMode = mode;
+    updateLayout();
+}
+
+void MeetingWidget::addParticipant(const QString &userId, const QString &userName)
+{
+    if (m_participantFrames.contains(userId)) {
+        return;
+    }
+
+    // Create participant frame
+    QFrame *participantFrame = new QFrame();
+    participantFrame->setObjectName("videoFrame");
+    participantFrame->setMinimumSize(200, 150);
+    participantFrame->setFrameStyle(QFrame::Box);
+
+    QVBoxLayout *frameLayout = new QVBoxLayout(participantFrame);
+    frameLayout->setContentsMargins(0, 0, 0, 0);
+
+    // Video placeholder
+    QLabel *videoLabel = new QLabel();
+    videoLabel->setAlignment(Qt::AlignCenter);
+    videoLabel->setStyleSheet("background-color: #2f2f2f; color: white;");
+    videoLabel->setText(tr("视频已关闭"));
+
+    // Participant name
+    QLabel *nameLabel = new QLabel(userName);
+    nameLabel->setObjectName("participantName");
+    nameLabel->setAlignment(Qt::AlignCenter);
+    nameLabel->setMaximumHeight(30);
+
+    frameLayout->addWidget(videoLabel, 1);
+    frameLayout->addWidget(nameLabel);
+
+    m_participantFrames[userId] = participantFrame;
+    updateLayout();
+}
+
+void MeetingWidget::removeParticipant(const QString &userId)
+{
+    if (!m_participantFrames.contains(userId)) {
+        return;
+    }
+
+    QFrame *frame = m_participantFrames.take(userId);
+    m_videoLayout->removeWidget(frame);
+    frame->deleteLater();
+
+    updateLayout();
+}
+
+void MeetingWidget::updateParticipantVideo(const QString &userId, bool enabled)
+{
+    if (!m_participantFrames.contains(userId)) {
+        return;
+    }
+
+    QFrame *frame = m_participantFrames[userId];
+    QLabel *videoLabel = frame->findChild<QLabel*>();
+    if (videoLabel) {
+        if (enabled) {
+            videoLabel->setText(tr("视频流"));
+            videoLabel->setStyleSheet("background-color: #1f1f1f; color: white;");
+        } else {
+            videoLabel->setText(tr("视频已关闭"));
+            videoLabel->setStyleSheet("background-color: #2f2f2f; color: white;");
+        }
+    }
+}
+
+void MeetingWidget::updateParticipantAudio(const QString &userId, bool muted)
+{
+    if (!m_participantFrames.contains(userId)) {
+        return;
+    }
+
+    // TODO: Add audio indicator to participant frame
+    Q_UNUSED(muted)
+}
+
+void MeetingWidget::updateLayout()
+{
+    // Clear current layout
+    while (QLayoutItem *item = m_videoLayout->takeAt(0)) {
+        if (item->widget()) {
+            m_videoLayout->removeWidget(item->widget());
+        }
+        delete item;
+    }
+
+    int participantCount = m_participantFrames.size();
+    if (participantCount == 0) {
+        return;
+    }
+
+    switch (m_layoutMode) {
+        case GridMode: {
+            // Calculate grid dimensions
+            int cols = qCeil(qSqrt(participantCount));
+            int rows = qCeil(static_cast<double>(participantCount) / cols);
+
+            int index = 0;
+            for (auto it = m_participantFrames.begin(); it != m_participantFrames.end(); ++it) {
+                int row = index / cols;
+                int col = index % cols;
+                m_videoLayout->addWidget(it.value(), row, col);
+                index++;
+            }
+            break;
+        }
+        case SpeakerMode: {
+            // TODO: Implement speaker mode layout
+            // For now, use grid mode
+            int cols = qCeil(qSqrt(participantCount));
+            int rows = qCeil(static_cast<double>(participantCount) / cols);
+
+            int index = 0;
+            for (auto it = m_participantFrames.begin(); it != m_participantFrames.end(); ++it) {
+                int row = index / cols;
+                int col = index % cols;
+                m_videoLayout->addWidget(it.value(), row, col);
+                index++;
+            }
+            break;
+        }
+        case ScreenShareMode: {
+            // TODO: Implement screen share mode layout
+            // For now, use grid mode
+            int cols = qCeil(qSqrt(participantCount));
+            int rows = qCeil(static_cast<double>(participantCount) / cols);
+
+            int index = 0;
+            for (auto it = m_participantFrames.begin(); it != m_participantFrames.end(); ++it) {
+                int row = index / cols;
+                int col = index % cols;
+                m_videoLayout->addWidget(it.value(), row, col);
+                index++;
+            }
+            break;
+        }
+    }
+}
+
+void MeetingWidget::applyTheme()
+{
+    setStyleSheet(ThemeManager::instance().getMeetingWidgetStyleSheet());
+}
+
+void MeetingWidget::onAudioButtonClicked()
+{
+    m_isAudioMuted = !m_isAudioMuted;
+    m_audioButton->setChecked(m_isAudioMuted);
+    
+    if (m_isAudioMuted) {
+        m_audioButton->setText("🔇");
+        m_audioButton->setToolTip(tr("取消静音"));
+    } else {
+        m_audioButton->setText("🎤");
+        m_audioButton->setToolTip(tr("静音"));
+    }
+    
+    emit audioToggled();
+}
+
+void MeetingWidget::onVideoButtonClicked()
+{
+    m_isVideoMuted = !m_isVideoMuted;
+    m_videoButton->setChecked(m_isVideoMuted);
+    
+    if (m_isVideoMuted) {
+        m_videoButton->setText("📷");
+        m_videoButton->setToolTip(tr("开启摄像头"));
+    } else {
+        m_videoButton->setText("📹");
+        m_videoButton->setToolTip(tr("关闭摄像头"));
+    }
+    
+    emit videoToggled();
+}
+
+void MeetingWidget::onScreenShareButtonClicked()
+{
+    m_isScreenSharing = !m_isScreenSharing;
+    m_screenShareButton->setChecked(m_isScreenSharing);
+    
+    if (m_isScreenSharing) {
+        m_screenShareButton->setToolTip(tr("停止共享"));
+        setLayoutMode(ScreenShareMode);
+    } else {
+        m_screenShareButton->setToolTip(tr("共享屏幕"));
+        setLayoutMode(GridMode);
+    }
+    
+    emit screenShareToggled();
+}
+
+void MeetingWidget::onChatButtonClicked()
+{
+    emit chatToggled();
+}
+
+void MeetingWidget::onRecordingButtonClicked()
+{
+    m_isRecording = !m_isRecording;
+    m_recordingButton->setChecked(m_isRecording);
+    
+    if (m_isRecording) {
+        m_recordingButton->setToolTip(tr("停止录制"));
+    } else {
+        m_recordingButton->setToolTip(tr("开始录制"));
+    }
+    
+    emit recordingToggled();
+}
+
+void MeetingWidget::onSettingsButtonClicked()
+{
+    emit settingsRequested();
+}
+
+void MeetingWidget::onLeaveButtonClicked()
+{
+    emit leaveMeetingRequested();
+}
