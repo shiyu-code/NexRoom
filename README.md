@@ -122,6 +122,20 @@ $env:QT_LOGGING_RULES='qt.qpa.*=true'
 ---
 如需进一步定制或接入后端服务，请在 `src/core/MeetingManager.*` 与 `src/media/*` 中扩展实现，并在 `MainWindow::setupConnections()` 中追加信号槽转接。欢迎提出需求与改进建议。
 
+## 启用原生 WebRTC（可选，实验性）
+当前默认使用桩实现的 PeerConnection，用于打通会议流程与信令，不进行真实媒体传输。若需开启真实音视频通话，可按以下步骤集成原生 WebRTC：
+
+步骤概览（Windows/MSVC 推荐）：
+- 准备 WebRTC SDK：获取 MSVC x64 版 `libwebrtc`（或自行编译）；记录头文件与库目录。
+- 生成工程：使用 Visual Studio 生成器；在 CMake 中设置 `ENABLE_NATIVE_WEBRTC=ON`，并设置 `WEBRTC_INCLUDE_DIR`、`WEBRTC_LIB_DIR`（可在 CMake GUI/ccmake 中添加为缓存变量）。
+- 连接库：在 `CMakeLists.txt` 中根据实际 SDK 名称补齐 `target_link_libraries(NexRoom webrtc.lib ...)` 等条目（文件内已留注释占位）。
+- 编译运行：启动时日志会打印 `[WebRTC] Native mode enabled...` 表示启用原生模式；未启用时为 `[WebRTC] Stub mode active...`。
+
+建议路线：
+- 先完成“仅音频”的最小可用闭环，再接入视频与屏幕共享。
+- PC 与 Track 生命周期请与 `AudioVideoEngine::cleanup()` 保持幂等对称，避免设备句柄残留。
+
+
 ## English Summary
 
 NexRoom is a lightweight desktop video meeting app built with Qt 5 (C++), focused on instant startup and reliable meeting UX. It offers a meeting UI with controls, a chat sidebar, system tray integration, and theme switching.

@@ -1,0 +1,13 @@
+{
+  "name": "nexroom-signal-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lightweight WebSocket signaling server for NexRoom",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

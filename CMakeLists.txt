@@ -5,6 +5,11 @@ project(NexRoom VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Ensure MSVC treats sources as UTF-8 to support non-ASCII literals/comments
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 # Find required Qt5 components
 find_package(Qt5 5.15.2 REQUIRED COMPONENTS
     Core
@@ -36,11 +41,15 @@ set(SOURCES
     src/ui/MainWindow.cpp
     src/ui/MeetingWidget.cpp
     src/ui/ChatWidget.cpp
+    src/ui/MeetingWindow.cpp
     src/ui/JoinMeetingDialog.cpp
+    src/ui/CreateMeetingDialog.cpp
     src/ui/InviteDialog.cpp
     src/ui/SettingsDialog.cpp
+    src/ui/BeautyPreviewDialog.cpp
     src/core/MeetingManager.cpp
     src/media/AudioVideoEngine.cpp
+    src/media/NativePeerConnectionManager.cpp
     src/media/RecordingManager.cpp
     src/network/NetworkManager.cpp
     src/utils/ThemeManager.cpp
@@ -51,11 +60,16 @@ set(HEADERS
     src/ui/MainWindow.h
     src/ui/MeetingWidget.h
     src/ui/ChatWidget.h
+    src/ui/MeetingWindow.h
     src/ui/JoinMeetingDialog.h
+    src/ui/CreateMeetingDialog.h
     src/ui/InviteDialog.h
     src/ui/SettingsDialog.h
+    src/ui/BeautyPreviewDialog.h
     src/core/MeetingManager.h
     src/media/AudioVideoEngine.h
+    src/media/PeerConnectionManager.h
+    src/media/NativePeerConnectionManager.h
     src/media/RecordingManager.h
     src/network/NetworkManager.h
     src/utils/ThemeManager.h
@@ -78,6 +92,22 @@ add_executable(NexRoom
     ${UI_FILES}
     ${RESOURCES}
 )
+
+# Feature toggle: native libwebrtc integration (off by default)
+option(ENABLE_NATIVE_WEBRTC "Enable native libwebrtc integration" OFF)
+if(ENABLE_NATIVE_WEBRTC)
+    add_definitions(-DNATIVE_WEBRTC_ENABLED)
+    # Hints for integration (user to configure in MSVC build):
+    # set(WEBRTC_INCLUDE_DIR "" CACHE PATH "Path to libwebrtc include")
+    # set(WEBRTC_LIB_DIR "" CACHE PATH "Path to libwebrtc libs")
+    # if(WEBRTC_INCLUDE_DIR)
+    #     include_directories(${WEBRTC_INCLUDE_DIR})
+    # endif()
+    # if(WEBRTC_LIB_DIR)
+    #     link_directories(${WEBRTC_LIB_DIR})
+    # endif()
+    # target_link_libraries(NexRoom webrtc.lib) # Adjust to actual libs
+endif()
 
 # Link Qt5 libraries
 target_link_libraries(NexRoom

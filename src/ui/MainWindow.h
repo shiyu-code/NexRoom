@@ -10,12 +10,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QFrame>
-#include <QSystemTrayIcon>
-#include <QMenu>
-#include <QAction>
 #include <QTimer>
 #include <QPropertyAnimation>
 #include <QGraphicsOpacityEffect>
+#include <QPointer>
 
 QT_BEGIN_NAMESPACE
 class QStackedWidget;
@@ -25,10 +23,11 @@ QT_END_NAMESPACE
 
 class MeetingWidget;
 class ChatWidget;
+class MeetingWindow;
 class SettingsDialog;
 class InviteDialog;
-class SystemTray;
 class MeetingManager;
+class CreateMeetingDialog;
 
 class MainWindow : public QMainWindow
 {
@@ -39,8 +38,8 @@ public:
     ~MainWindow();
 
     enum PageType {
-        HomePage,
         MeetingPage,
+        RecordingPage,
         SettingsPage
     };
 
@@ -57,54 +56,71 @@ private slots:
     void onSettingsClicked();
     void onMeetingStarted();
     void onMeetingEnded();
-    void onTrayIconActivated(QSystemTrayIcon::ActivationReason reason);
-    void showMainWindow();
-    void hideToTray();
+    
+    void onMeetingPageClicked();
+    void onRecordingPageClicked();
+    void onSettingsPageClicked();
 
 private:
     void setupUI();
-    void setupHomePageUI();
+    void setupSideBar();
     void setupMeetingPageUI();
-    void setupSystemTray();
+    void setupRecordingPageUI();
+    void setupSettingsPageUI();
     void setupConnections();
     void setupAnimations();
     void switchToPage(PageType page);
     void updateMeetingInfo();
     void applyCurrentTheme();
+    void applyLanguage(const QString &locale);
     
     // UI Components
     QWidget *m_centralWidget;
+    QHBoxLayout *m_mainLayout;
+    
+    // Sidebar components
+    QWidget *m_sideBar;
+    QVBoxLayout *m_sideBarLayout;
+    QPushButton *m_meetingPageBtn;
+    QPushButton *m_recordingPageBtn;
+    QPushButton *m_settingsPageBtn;
+    
+    // Content area
     QStackedWidget *m_stackedWidget;
     
-    // Home page components
-    QWidget *m_homePage;
-    QVBoxLayout *m_homeLayout;
+    // Meeting page components
+    QWidget *m_meetingPage;
+    QVBoxLayout *m_meetingLayout;
     QLabel *m_logoLabel;
     QLabel *m_dateLabel;
     QLabel *m_timeLabel;
     QFrame *m_buttonFrame;
     QGridLayout *m_buttonLayout;
-    
-    // Meeting buttons
     QPushButton *m_quickMeetingBtn;
     QPushButton *m_joinMeetingBtn;
     QPushButton *m_scheduleMeetingBtn;
     QPushButton *m_screenShareBtn;
     
-    // Meeting page components
-    QWidget *m_meetingPage;
+    // In-meeting components
     MeetingWidget *m_meetingWidget;
     ChatWidget *m_chatWidget;
-    InviteDialog *m_inviteDialog;
-    class JoinMeetingDialog *m_joinDialog;
+    QPointer<MeetingWindow> m_meetingWindow;
+    QPointer<InviteDialog> m_inviteDialog;
+    QPointer<class JoinMeetingDialog> m_joinDialog;
+    QPointer<CreateMeetingDialog> m_createDialog;
     
-    // Settings
-    SettingsDialog *m_settingsDialog;
+    // Recording page components
+    QWidget *m_recordingPage;
+    QVBoxLayout *m_recordingLayout;
+    QLabel *m_recordingLabel;
+    
+    // Settings page components
+    QWidget *m_settingsPage;
+    QPointer<SettingsDialog> m_settingsDialog;
+    QLabel *m_settingsTitleLabel;
     
     // System integration
-    SystemTray *m_systemTray;
-    QSystemTrayIcon *m_trayIcon;
-    QMenu *m_trayMenu;
+    
     
     // Core components
     MeetingManager *m_meetingManager;
@@ -112,7 +128,10 @@ private:
     // UI state
     bool m_isInMeeting;
     QString m_currentMeetingId;
-    bool m_minimizeToTrayEnabled;
+    
+    QString m_currentLocale;
+    enum EntryButton { EntryNone, EntryQuick, EntryJoin };
+    EntryButton m_lastEntryButton{EntryNone};
     
     // Animations
     QPropertyAnimation *m_fadeAnimation;

@@ -39,6 +39,7 @@ public:
     QString getButtonStyleSheet() const;
     QString getMeetingWidgetStyleSheet() const;
     QString getChatWidgetStyleSheet() const;
+    QString getSideBarMaterialStyleSheet() const;
     
 signals:
     void themeChanged(Theme theme);

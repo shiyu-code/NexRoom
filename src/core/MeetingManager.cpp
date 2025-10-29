@@ -6,11 +6,15 @@
 #include <QUuid>
 #include <QTimer>
 #include <QDateTime>
+#include "media/NativePeerConnectionManager.h"
 #include <QDebug>
 #include <QStandardPaths>
 #include <QDir>
 #include <QSettings>
 #include <QFileInfo>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QJsonDocument>
 
 MeetingManager::MeetingManager(QObject *parent)
     : QObject(parent)
@@ -53,6 +57,9 @@ MeetingManager::~MeetingManager()
     if (m_isInMeeting) {
         leaveMeeting();
     }
+    if (m_audioVideoEngine) {
+        m_audioVideoEngine->cleanup();
+    }
 }
 
 void MeetingManager::initializeComponents()
@@ -73,15 +80,58 @@ void MeetingManager::initializeComponents()
             this, &MeetingManager::onParticipantJoined);
     connect(m_networkManager, &NetworkManager::participantLeft, 
             this, &MeetingManager::onParticipantLeft);
+    // 当网络层广播参与者名称更新时，及时同步到本地映射
+    connect(m_networkManager, &NetworkManager::participantNameUpdated, this,
+            [this](const QString &participantId, const QString &participantName){
+                if (participantId.isEmpty() || participantName.isEmpty()) return;
+                auto it = m_participants.find(participantId);
+                if (it != m_participants.end()) {
+                    it->userName = participantName;
+                } else {
+                    ParticipantInfo p;
+                    p.userId = participantId;
+                    p.userName = participantName;
+                    p.isAudioMuted = false;
+                    p.isVideoMuted = false;
+                    p.isHost = false;
+                    p.isScreenSharing = false;
+                    p.joinTime = QDateTime::currentDateTime();
+                    m_participants.insert(participantId, p);
+                    emit participantJoined(p);
+                }
+            });
     // Adapt chat message signature to MeetingManager signal
     connect(m_networkManager, &NetworkManager::chatMessageReceived, this,
             [this](const QString &from, const QString &fromName, const QString &message, qint64 timestamp){
-                Q_UNUSED(fromName);
+                // 当收到聊天消息时，优先用 fromName 更新参与者的昵称，避免显示乱码或未同步名称
+                if (!fromName.isEmpty()) {
+                    auto it = m_participants.find(from);
+                    if (it != m_participants.end()) {
+                        it->userName = fromName;
+                    } else {
+                        ParticipantInfo p;
+                        p.userId = from;
+                        p.userName = fromName;
+                        p.isAudioMuted = false;
+                        p.isVideoMuted = false;
+                        p.isHost = false;
+                        p.isScreenSharing = false;
+                        p.joinTime = QDateTime::fromMSecsSinceEpoch(timestamp);
+                        m_participants.insert(from, p);
+                        emit participantJoined(p);
+                    }
+                }
                 emit chatMessageReceived(from, message, QDateTime::fromMSecsSinceEpoch(timestamp));
             });
     connect(m_networkManager, &NetworkManager::fileMessageReceived, this,
             [this](const QString &from, const QString &fromName, const QString &filePath, qint64 /*timestamp*/){
-                Q_UNUSED(fromName);
+                // 文件消息也用 fromName 修正参与者昵称，以确保显示一致
+                if (!fromName.isEmpty()) {
+                    auto it = m_participants.find(from);
+                    if (it != m_participants.end()) {
+                        it->userName = fromName;
+                    }
+                }
                 emit fileReceived(from, QFileInfo(filePath).fileName(), filePath);
             });
     // Map connection state to boolean connected
@@ -89,6 +139,34 @@ void MeetingManager::initializeComponents()
             [this](ConnectionState state){
                 onConnectionStateChanged(state == ConnectionState::Connected);
             });
+    // WebRTC signaling passthrough to local handlers (skeleton)
+    connect(m_networkManager, &NetworkManager::webrtcOfferReceived, this,
+            &MeetingManager::onWebRTCOfferReceived);
+    connect(m_networkManager, &NetworkManager::webrtcAnswerReceived, this,
+            &MeetingManager::onWebRTCAnswerReceived);
+    connect(m_networkManager, &NetworkManager::webrtcCandidateReceived, this,
+            &MeetingManager::onWebRTCCandidateReceived);
+
+    // Wire webrtcReady signals to NetworkManager senders
+    connect(this, &MeetingManager::webrtcOfferReady, this, [this](const QString &toUserId, const QJsonObject &sdp){
+        if (m_networkManager) m_networkManager->sendWebRTCOffer(toUserId, sdp);
+    });
+    connect(this, &MeetingManager::webrtcAnswerReady, this, [this](const QString &toUserId, const QJsonObject &sdp){
+        if (m_networkManager) m_networkManager->sendWebRTCAnswer(toUserId, sdp);
+    });
+    connect(this, &MeetingManager::webrtcCandidateReady, this, [this](const QString &toUserId, const QJsonObject &candidate){
+        if (m_networkManager) m_networkManager->sendWebRTCCandidate(toUserId, candidate);
+    });
+
+    // Initialize PeerConnection manager (native/libwebrtc skeleton)
+    m_peerConnectionManager = new NativePeerConnectionManager(this);
+    // Forward PC manager’s outgoing signaling to our signals (then NetworkManager sends)
+    connect(m_peerConnectionManager, &PeerConnectionManager::localOfferReady,
+            this, &MeetingManager::webrtcOfferReady);
+    connect(m_peerConnectionManager, &PeerConnectionManager::localAnswerReady,
+            this, &MeetingManager::webrtcAnswerReady);
+    connect(m_peerConnectionManager, &PeerConnectionManager::localIceCandidateReady,
+            this, &MeetingManager::webrtcCandidateReady);
     
     // Initialize recording manager
     m_recordingManager = new RecordingManager(this);
@@ -99,11 +177,84 @@ void MeetingManager::initializeComponents()
     connect(m_recordingManager, &RecordingManager::recordingError, 
             this, &MeetingManager::recordingError);
 
-    // Connect to server using saved or default URL
+    // Connect to server using saved or default URL; honor separate serverPort if provided
     QSettings settings;
-    const QString serverUrl = settings.value("network/serverUrl", "ws://localhost:12345").toString();
+    QString serverUrl = settings.value("network/serverUrl", "ws://localhost:12345").toString();
+    int serverPort = settings.value("serverPort", 12345).toInt();
+    {
+        QUrl url(serverUrl);
+        if (serverPort > 0) {
+            url.setPort(serverPort);
+            serverUrl = url.toString();
+        }
+    }
     m_networkManager->connectToServer(serverUrl);
     m_networkManager->startNetworkMonitoring();
+
+    // 入会成功后，稍作延迟向所有已知成员发起 WebRTC 连接，确保回放的参会者已入表
+    connect(this, &MeetingManager::meetingJoined, this, [this](const QString &){
+        QTimer::singleShot(150, this, [this](){ initiateWebRTCOffersToAll(); });
+    });
+    // 兼容网络层的入会成功信号（服务端 ack），同样调度一次，防止本地与网络时序差异
+    connect(m_networkManager, &NetworkManager::meetingJoined, this, [this](const QString &){
+        QTimer::singleShot(200, this, [this](){ initiateWebRTCOffersToAll(); });
+    });
+}
+
+// Helper: Build RTC config from QSettings with sensible fallbacks
+static QJsonObject buildRtcConfigFromSettings()
+{
+    QSettings settings;
+    QJsonArray iceServers;
+
+    // Preferred: a JSON array under key webrtc/iceServers
+    // Accept either a JSON string or an already parsed QVariant
+    if (settings.contains("webrtc/iceServers")) {
+        const QVariant v = settings.value("webrtc/iceServers");
+        if (v.type() == QVariant::String) {
+            const auto jsonText = v.toString().trimmed();
+            if (!jsonText.isEmpty()) {
+                const QJsonDocument doc = QJsonDocument::fromJson(jsonText.toUtf8());
+                if (doc.isArray()) {
+                    iceServers = doc.array();
+                } else if (doc.isObject()) {
+                    // In case someone provided a single object
+                    iceServers.append(doc.object());
+                }
+            }
+        }
+    }
+
+    // Fallback: comma/semicolon-delimited STUN/TURN URLs under webrtc/stunUrls or webrtc/stun
+    if (iceServers.isEmpty()) {
+        QString urls = settings.value("webrtc/stunUrls",
+                                      settings.value("webrtc/stun").toString()).toString();
+        if (!urls.trimmed().isEmpty()) {
+            const QChar sep = urls.contains(';') ? QChar(';') : QChar(',');
+            QStringList list = urls.split(sep, Qt::SkipEmptyParts);
+            for (QString &s : list) s = s.trimmed();
+            if (!list.isEmpty()) {
+                QJsonObject srv;
+                QJsonArray urlArray;
+                for (const auto &u : list) urlArray.append(u);
+                srv["urls"] = urlArray;
+                iceServers.append(srv);
+            }
+        }
+    }
+
+    // Final fallback: Google public STUN
+    if (iceServers.isEmpty()) {
+        QJsonObject srv;
+        QJsonArray urlArray;
+        urlArray.append("stun:stun.l.google.com:19302");
+        srv["urls"] = urlArray;
+        iceServers.append(srv);
+    }
+
+    QJsonObject rtcConfig;
+    rtcConfig["iceServers"] = iceServers;
+    return rtcConfig;
 }
 
 QString MeetingManager::createQuickMeeting()
@@ -128,7 +279,15 @@ QString MeetingManager::createQuickMeeting()
     m_currentMeetingId = meetingId;
     m_isInMeeting = true;
     m_isHost = true;
-    
+
+    // 应用用户的入会偏好到本地静音与视频状态
+    if (m_autoConnectAudio) {
+        m_isAudioMuted = !m_unmuteMicOnJoin;
+    } else {
+        m_isAudioMuted = true;
+    }
+    m_isVideoMuted = !m_enableCameraOnJoin;
+
     // Add self as participant
     ParticipantInfo selfInfo;
     selfInfo.userId = m_currentUserId;
@@ -141,12 +300,29 @@ QString MeetingManager::createQuickMeeting()
     selfInfo.joinTime = QDateTime::currentDateTime();
     
     m_participants[m_currentUserId] = selfInfo;
-    
-    // Start audio/video engine
-    if (m_audioVideoEngine) {
-        m_audioVideoEngine->startLocalAudio();
-        m_audioVideoEngine->startLocalVideo();
+
+    // 初始化 PeerConnectionManager（加载配置化 ICE，带默认回退）
+    if (m_peerConnectionManager) {
+        const QJsonObject rtcConfig = buildRtcConfigFromSettings();
+        m_peerConnectionManager->initialize(m_currentMeetingId, m_currentUserId, rtcConfig);
     }
+
+    // 按偏好启动/停止本地音视频
+    if (m_audioVideoEngine) {
+        if (m_autoConnectAudio) {
+            m_audioVideoEngine->startLocalAudio();
+        } else {
+            m_audioVideoEngine->stopLocalAudio();
+        }
+        if (m_enableCameraOnJoin) {
+            m_audioVideoEngine->startLocalVideo();
+        } else {
+            m_audioVideoEngine->stopLocalVideo();
+        }
+    }
+    // 同步静音与视频状态到引擎/网络/UI
+    setAudioMuted(m_isAudioMuted);
+    setVideoMuted(m_isVideoMuted);
     
     // Start network manager
     if (m_networkManager) {
@@ -224,9 +400,16 @@ bool MeetingManager::joinMeeting(const QString &meetingId, const QString &passwo
     selfInfo.joinTime = QDateTime::currentDateTime();
     
     m_participants[m_currentUserId] = selfInfo;
-    
-    // Start/stop audio/video engine according to preferences
+
+    // 初始化 PeerConnectionManager（加载配置化 ICE，带默认回退）
+    if (m_peerConnectionManager) {
+        const QJsonObject rtcConfig = buildRtcConfigFromSettings();
+        m_peerConnectionManager->initialize(meetingId, m_currentUserId, rtcConfig);
+    }
+
+    // Ensure engine is initialized, then start/stop audio/video according to preferences
     if (m_audioVideoEngine) {
+        m_audioVideoEngine->initialize();
         if (m_autoConnectAudio) {
             m_audioVideoEngine->startLocalAudio();
         } else {
@@ -275,10 +458,9 @@ void MeetingManager::leaveMeeting()
         toggleScreenShare();
     }
     
-    // Stop audio/video engine
+    // Stop and cleanup audio/video engine thoroughly
     if (m_audioVideoEngine) {
-        m_audioVideoEngine->stopLocalAudio();
-        m_audioVideoEngine->stopLocalVideo();
+        m_audioVideoEngine->cleanup();
     }
     
     // Leave network session
@@ -490,6 +672,11 @@ void MeetingManager::setMeetingPassword(const QString &password)
     }
 }
 
+AudioVideoEngine* MeetingManager::getAudioVideoEngine() const
+{
+    return m_audioVideoEngine;
+}
+
 void MeetingManager::setMaxParticipants(int maxParticipants)
 {
     m_maxParticipants = maxParticipants;
@@ -545,6 +732,11 @@ void MeetingManager::onParticipantJoined(const QString &userId, const QString &u
     m_participants[userId] = participant;
     
     emit participantJoined(participant);
+
+    // Skeleton: auto initiate offer to newly joined participant (excluding self)
+    if (m_isInMeeting && userId != m_currentUserId) {
+        initiateWebRTCOfferTo(userId);
+    }
 }
 
 void MeetingManager::onParticipantLeft(const QString &userId)
@@ -596,6 +788,11 @@ void MeetingManager::onConnectionStateChanged(bool connected)
         // Handle connection loss
         qWarning() << "Connection lost during meeting";
         emit meetingError(tr("网络连接已断开"));
+    } else if (connected) {
+        // Auto rejoin current meeting after reconnection
+        if (m_isInMeeting && !m_currentMeetingId.isEmpty() && m_networkManager) {
+            m_networkManager->joinMeeting(m_currentMeetingId, m_currentUserId, m_userName);
+        }
     }
 }
 
@@ -647,4 +844,81 @@ void MeetingManager::updateMeetingDuration()
     
     // TODO: Emit duration update signal if needed
     Q_UNUSED(duration)
+}
+
+void MeetingManager::setServerUrl(const QString &serverUrl)
+{
+    // Persist new server URL
+    QSettings settings;
+    settings.setValue("network/serverUrl", serverUrl);
+    // Also persist parsed port to keep Settings port in sync
+    {
+        QUrl url(serverUrl);
+        if (url.port() > 0) {
+            settings.setValue("serverPort", url.port());
+        }
+    }
+
+    // Reconnect network manager
+    if (m_networkManager) {
+        m_networkManager->disconnectFromServer();
+        m_networkManager->connectToServer(serverUrl);
+        m_networkManager->startNetworkMonitoring();
+    }
+}
+
+// WebRTC signaling handlers (skeleton implementations)
+void MeetingManager::onWebRTCOfferReceived(const QString &from, const QString &fromName, const QJsonObject &sdp)
+{
+    Q_UNUSED(fromName);
+    m_pendingOffers[from] = sdp;
+    if (m_peerConnectionManager) {
+        m_peerConnectionManager->onRemoteOffer(from, sdp);
+    }
+}
+
+void MeetingManager::onWebRTCAnswerReceived(const QString &from, const QString &fromName, const QJsonObject &sdp)
+{
+    Q_UNUSED(fromName);
+    m_pendingAnswers[from] = sdp;
+    if (m_peerConnectionManager) {
+        m_peerConnectionManager->onRemoteAnswer(from, sdp);
+    }
+}
+
+void MeetingManager::onWebRTCCandidateReceived(const QString &from, const QString &fromName, const QJsonObject &candidate)
+{
+    Q_UNUSED(fromName);
+    m_pendingCandidates[from].append(candidate);
+    if (m_peerConnectionManager) {
+        m_peerConnectionManager->onRemoteIceCandidate(from, candidate);
+    }
+}
+
+// WebRTC skeleton API implementations
+void MeetingManager::initiateWebRTCOfferTo(const QString &userId)
+{
+    if (userId.isEmpty() || userId == m_currentUserId) return;
+    if (!m_isInMeeting || m_currentMeetingId.isEmpty()) return;
+    if (m_peerConnectionManager) {
+        m_peerConnectionManager->startPeerConnectionWith(userId);
+    }
+}
+
+void MeetingManager::initiateWebRTCOffersToAll()
+{
+    if (!m_isInMeeting) return;
+    for (auto it = m_participants.begin(); it != m_participants.end(); ++it) {
+        const QString &uid = it.key();
+        if (uid != m_currentUserId) {
+            initiateWebRTCOfferTo(uid);
+        }
+    }
+}
+
+void MeetingManager::sendWebRTCCandidateTo(const QString &userId, const QJsonObject &candidate)
+{
+    if (userId.isEmpty() || userId == m_currentUserId) return;
+    // Candidates are typically produced by the PeerConnectionManager; keep helper for manual sends
+    emit webrtcCandidateReady(userId, candidate);
 }

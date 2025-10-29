@@ -309,6 +309,60 @@ QString ThemeManager::getChatWidgetStyleSheet() const
        .arg(pressedColor().name());
 }
 
+QString ThemeManager::getSideBarMaterialStyleSheet() const
+{
+    const QColor bg = foregroundColor();
+    const QColor txt = textColor();
+    const QColor accent = primaryColor();
+    const QColor hoverC = hoverColor();
+    const QColor pressedC = pressedColor();
+
+    auto rgba = [](const QColor &c, double a) {
+        return QString("rgba(%1, %2, %3, %4)")
+            .arg(c.red()).arg(c.green()).arg(c.blue()).arg(a, 0, 'f', 2);
+    };
+
+    return QString(R"(
+        QWidget#sideBar {
+            background-color: %1;
+            border-right: 1px solid %2;
+        }
+
+        QPushButton#sideBarNavButton {
+            background-color: transparent;
+            border: none;
+            border-radius: 10px;
+            color: %3;
+            font-size: 13px;
+            font-weight: 500;
+            padding: 10px 12px;
+            text-align: left;
+        }
+
+        QPushButton#sideBarNavButton:hover {
+            background-color: %4;
+        }
+
+        QPushButton#sideBarNavButton:pressed {
+            background-color: %5;
+        }
+
+        QPushButton#sideBarNavButton:checked {
+            background-color: %6;
+            color: %7;
+            font-weight: 600;
+            border-left: 3px solid %7;
+        }
+    )")
+        .arg(bg.name())
+        .arg(borderColor().name())
+        .arg(txt.name())
+        .arg(rgba(hoverC, 0.12))
+        .arg(rgba(pressedC, 0.14))
+        .arg(rgba(accent, 0.16))
+        .arg(accent.name());
+}
+
 void ThemeManager::loadThemeColors()
 {
     // Colors are already initialized in the struct definitions

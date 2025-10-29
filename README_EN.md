@@ -94,3 +94,16 @@ Tip: If you see `Permission denied` during link, make sure `NexRoom.exe` is not 
 
 ---
 To customize or integrate backend services, extend `src/core/MeetingManager.*` and `src/media/*`, then hook signals/slots in `MainWindow::setupConnections()`.
+
+## Enable Native WebRTC (optional, experimental)
+By default, PeerConnection is a stub used to validate meeting flow and signaling without real media transport. To enable actual audio/video calls, integrate native WebRTC:
+
+Recommended (Windows/MSVC):
+- Prepare the WebRTC SDK (prebuilt MSVC x64 or build from source). Note `WEBRTC_INCLUDE_DIR` and `WEBRTC_LIB_DIR`.
+- Generate with Visual Studio generator; set `ENABLE_NATIVE_WEBRTC=ON` and provide `WEBRTC_INCLUDE_DIR`/`WEBRTC_LIB_DIR` via CMake cache (GUI/ccmake).
+- Link libraries: in `CMakeLists.txt`, add the actual SDK libs to `target_link_libraries(NexRoom ...)` (placeholders are commented in the file).
+- Run: on startup you should see `[WebRTC] Native mode enabled...` in logs. If disabled, you'll see `[WebRTC] Stub mode active...`.
+
+Guidance:
+- Start with audio-only minimum viable loop, then add video and screen share.
+- Keep PC/track lifecycle symmetric with `AudioVideoEngine::cleanup()` to avoid dangling device handles.

@@ -9,12 +9,18 @@ class QComboBox;
 class QLineEdit;
 class QCheckBox;
 class QPushButton;
+class QVideoWidget;
+class QProgressBar;
+class QWidget;
+class QVBoxLayout;
+class MeetingManager;
 
 class JoinMeetingDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit JoinMeetingDialog(QWidget *parent = nullptr);
+    explicit JoinMeetingDialog(QWidget *parent = nullptr, MeetingManager *manager = nullptr);
+    ~JoinMeetingDialog() override;
 
     QString meetingId() const;
     QString userName() const;
@@ -35,6 +41,11 @@ private slots:
 private:
     void setupUI();
     QString normalizedMeetingId(const QString &text) const;
+    void initPreviewIfAvailable();
+    void cleanupPreview();
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private:
     QLabel *m_titleLabel;
@@ -54,6 +65,18 @@ private:
     QLabel *m_beautyHintLabel;
 
     QPushButton *m_joinButton;
+
+    // Pre-join preview
+    MeetingManager *m_meetingManager;
+    QComboBox *m_cameraDeviceCombo;
+    QComboBox *m_microphoneDeviceCombo;
+    QVideoWidget *m_previewWidget;
+    QProgressBar *m_micLevelBar;
+    QCheckBox *m_previewCameraCheck;
+    QPushButton *m_speakerTestButton;
+    QWidget *m_previewContainer;
+    QVBoxLayout *m_previewLayout;
+    bool m_speakerTesting;
 };
 
 #endif // JOINMEETINGDIALOG_H

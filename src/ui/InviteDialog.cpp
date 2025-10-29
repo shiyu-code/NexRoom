@@ -20,6 +20,7 @@ InviteDialog::InviteDialog(QWidget *parent)
     , m_copyAllBtn(nullptr)
     , m_copyIdLinkBtn(nullptr)
 {
+    setAttribute(Qt::WA_DeleteOnClose, true);
     setWindowTitle(tr("邀请参会"));
     setModal(true);
     setMinimumSize(520, 420);

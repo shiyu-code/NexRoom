@@ -11,6 +11,7 @@
 #include <QAudioRecorder>
 #include <QTimer>
 #include <QMap>
+#include <QIODevice>
 
 struct AudioVideoSettings {
     // Video settings
@@ -97,6 +98,11 @@ public:
     void stopAudioLevelMonitoring();
     int getLocalAudioLevel() const;
 
+    // Speaker test
+    bool startSpeakerTest(int frequencyHz = 440);
+    void stopSpeakerTest();
+    bool isSpeakerTesting() const;
+
 signals:
     void localVideoStateChanged(bool enabled);
     void localAudioStateChanged(bool enabled);
@@ -148,6 +154,10 @@ private:
     // Audio monitoring
     QTimer *m_audioLevelTimer;
     int m_localAudioLevel;
+
+    // Speaker test
+    QIODevice *m_speakerTestSource;
+    bool m_speakerTesting;
 
     // Device lists
     QStringList m_videoDevices;

@@ -89,8 +89,9 @@ void MeetingWidget::setupControlBar()
     m_screenShareButton = new QPushButton();
     m_screenShareButton->setObjectName("controlButton");
     m_screenShareButton->setCheckable(true);
-    m_screenShareButton->setToolTip(tr("共享屏幕"));
+    m_screenShareButton->setToolTip(tr("屏幕共享暂未开放"));
     m_screenShareButton->setText("🖥️");
+    m_screenShareButton->setEnabled(false);
 
     m_chatButton = new QPushButton();
     m_chatButton->setObjectName("controlButton");
@@ -173,16 +174,46 @@ void MeetingWidget::addParticipant(const QString &userId, const QString &userNam
     videoLabel->setStyleSheet("background-color: #2f2f2f; color: white;");
     videoLabel->setText(tr("视频已关闭"));
 
-    // Participant name
+    // Bottom row: name + AV indicators
     QLabel *nameLabel = new QLabel(userName);
     nameLabel->setObjectName("participantName");
-    nameLabel->setAlignment(Qt::AlignCenter);
-    nameLabel->setMaximumHeight(30);
+    nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    nameLabel->setMaximumHeight(28);
+
+    // Create mic and camera icons (small badges)
+    QLabel *micIcon = new QLabel();
+    micIcon->setAlignment(Qt::AlignCenter);
+    micIcon->setToolTip(tr("已静音"));
+    micIcon->setFixedSize(20, 20);
+    micIcon->setStyleSheet("QLabel { background: transparent; } ");
+    {
+        QPixmap pm(":/icons/audio_off.png");
+        micIcon->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    }
+
+    QLabel *camIcon = new QLabel();
+    camIcon->setAlignment(Qt::AlignCenter);
+    camIcon->setToolTip(tr("视频已关闭"));
+    camIcon->setFixedSize(20, 20);
+    camIcon->setStyleSheet("QLabel { background: transparent; } ");
+    {
+        QPixmap pm(":/icons/video_off.png");
+        camIcon->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    }
+
+    QHBoxLayout *bottomRow = new QHBoxLayout();
+    bottomRow->setContentsMargins(6, 0, 6, 6);
+    bottomRow->setSpacing(6);
+    bottomRow->addWidget(nameLabel, 1);
+    bottomRow->addWidget(micIcon);
+    bottomRow->addWidget(camIcon);
 
     frameLayout->addWidget(videoLabel, 1);
-    frameLayout->addWidget(nameLabel);
+    frameLayout->addLayout(bottomRow);
 
     m_participantFrames[userId] = participantFrame;
+    m_micIcons[userId] = micIcon;
+    m_cameraIcons[userId] = camIcon;
     updateLayout();
 }
 
@@ -195,6 +226,13 @@ void MeetingWidget::removeParticipant(const QString &userId)
     QFrame *frame = m_participantFrames.take(userId);
     m_videoLayout->removeWidget(frame);
     frame->deleteLater();
+
+    if (m_micIcons.contains(userId)) {
+        m_micIcons.remove(userId);
+    }
+    if (m_cameraIcons.contains(userId)) {
+        m_cameraIcons.remove(userId);
+    }
 
     updateLayout();
 }
@@ -216,6 +254,21 @@ void MeetingWidget::updateParticipantVideo(const QString &userId, bool enabled)
             videoLabel->setStyleSheet("background-color: #2f2f2f; color: white;");
         }
     }
+
+    if (m_cameraIcons.contains(userId)) {
+        QLabel *cam = m_cameraIcons[userId];
+        if (cam) {
+            if (enabled) {
+                QPixmap pm(":/icons/video_on.png");
+                cam->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                cam->setToolTip(tr("视频打开"));
+            } else {
+                QPixmap pm(":/icons/video_off.png");
+                cam->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                cam->setToolTip(tr("视频已关闭"));
+            }
+        }
+    }
 }
 
 void MeetingWidget::updateParticipantAudio(const QString &userId, bool muted)
@@ -224,8 +277,20 @@ void MeetingWidget::updateParticipantAudio(const QString &userId, bool muted)
         return;
     }
 
-    // TODO: Add audio indicator to participant frame
-    Q_UNUSED(muted)
+    if (m_micIcons.contains(userId)) {
+        QLabel *mic = m_micIcons[userId];
+        if (mic) {
+            if (muted) {
+                QPixmap pm(":/icons/audio_off.png");
+                mic->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                mic->setToolTip(tr("已静音"));
+            } else {
+                QPixmap pm(":/icons/audio_on.png");
+                mic->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                mic->setToolTip(tr("音频打开"));
+            }
+        }
+    }
 }
 
 void MeetingWidget::updateLayout()
@@ -259,32 +324,43 @@ void MeetingWidget::updateLayout()
             break;
         }
         case SpeakerMode: {
-            // TODO: Implement speaker mode layout
-            // For now, use grid mode
-            int cols = qCeil(qSqrt(participantCount));
-            int rows = qCeil(static_cast<double>(participantCount) / cols);
-
-            int index = 0;
-            for (auto it = m_participantFrames.begin(); it != m_participantFrames.end(); ++it) {
-                int row = index / cols;
-                int col = index % cols;
-                m_videoLayout->addWidget(it.value(), row, col);
-                index++;
+            // 主讲模式：第一个参会者作为主画面，其余作为底部缩略条
+            auto it = m_participantFrames.begin();
+            if (it == m_participantFrames.end()) break;
+            QFrame *primary = it.value();
+            // 主画面置于第一行，跨 3 列
+            m_videoLayout->addWidget(primary, 0, 0, 1, 3);
+            m_videoLayout->setRowStretch(0, 3);
+            m_videoLayout->setRowStretch(1, 1);
+            int thumbCol = 0;
+            ++it;
+            for (; it != m_participantFrames.end(); ++it) {
+                QFrame *thumb = it.value();
+                thumb->setMinimumSize(160, 120);
+                m_videoLayout->addWidget(thumb, 1, thumbCol);
+                m_videoLayout->setColumnStretch(thumbCol, 1);
+                thumbCol++;
             }
             break;
         }
         case ScreenShareMode: {
-            // TODO: Implement screen share mode layout
-            // For now, use grid mode
-            int cols = qCeil(qSqrt(participantCount));
-            int rows = qCeil(static_cast<double>(participantCount) / cols);
-
-            int index = 0;
-            for (auto it = m_participantFrames.begin(); it != m_participantFrames.end(); ++it) {
-                int row = index / cols;
-                int col = index % cols;
-                m_videoLayout->addWidget(it.value(), row, col);
-                index++;
+            // 屏幕共享模式：第一个参会者作为共享主画面，其余作为右侧侧边栏
+            auto it = m_participantFrames.begin();
+            if (it == m_participantFrames.end()) break;
+            QFrame *sharedPrimary = it.value();
+            // 主共享画面跨 2 列 2 行，侧边栏占据第 3 列
+            m_videoLayout->addWidget(sharedPrimary, 0, 0, 2, 2);
+            m_videoLayout->setColumnStretch(0, 3);
+            m_videoLayout->setColumnStretch(1, 2);
+            m_videoLayout->setColumnStretch(2, 1);
+            int thumbRow = 0;
+            ++it;
+            for (; it != m_participantFrames.end(); ++it) {
+                QFrame *thumb = it.value();
+                thumb->setMinimumSize(140, 100);
+                m_videoLayout->addWidget(thumb, thumbRow, 2);
+                m_videoLayout->setRowStretch(thumbRow, 1);
+                thumbRow++;
             }
             break;
         }
@@ -330,14 +406,11 @@ void MeetingWidget::setScreenSharing(bool sharing)
 {
     m_isScreenSharing = sharing;
     if (m_screenShareButton) {
-        m_screenShareButton->setChecked(sharing);
-        if (sharing) {
-            m_screenShareButton->setToolTip(tr("停止共享"));
-            setLayoutMode(ScreenShareMode);
-        } else {
-            m_screenShareButton->setToolTip(tr("共享屏幕"));
-            setLayoutMode(GridMode);
-        }
+        // 屏幕共享功能暂未开放，保持禁用与默认提示
+        m_screenShareButton->setEnabled(false);
+        m_screenShareButton->setChecked(false);
+        m_screenShareButton->setToolTip(tr("屏幕共享暂未开放"));
+        setLayoutMode(GridMode);
     }
 }
 

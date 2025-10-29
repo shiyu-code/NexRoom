@@ -6,6 +6,7 @@
 #include <QDebug>
 #include <QApplication>
 #include <QScreen>
+#include <QtMath>
 
 AudioVideoEngine::AudioVideoEngine(QObject *parent)
     : QObject(parent)
@@ -21,6 +22,8 @@ AudioVideoEngine::AudioVideoEngine(QObject *parent)
     , m_initialized(false)
     , m_audioLevelTimer(nullptr)
     , m_localAudioLevel(0)
+    , m_speakerTestSource(nullptr)
+    , m_speakerTesting(false)
 {
     // Initialize default settings
     m_settings.videoResolution = QSize(1280, 720);
@@ -92,6 +95,7 @@ void AudioVideoEngine::cleanup()
     stopLocalAudio();
     stopScreenShare();
     stopAudioLevelMonitoring();
+    stopSpeakerTest();
 
     // Clean up participants
     for (auto it = m_participants.begin(); it != m_participants.end(); ++it) {
@@ -105,6 +109,29 @@ void AudioVideoEngine::cleanup()
         m_localVideoWidget->deleteLater();
         m_localVideoWidget = nullptr;
     }
+
+    // Release device objects and reset states to ensure full teardown
+    if (m_camera) {
+        m_camera->stop();
+        m_camera->deleteLater();
+        m_camera = nullptr;
+    }
+    if (m_audioInput) {
+        m_audioInput->stop();
+        m_audioInput->deleteLater();
+        m_audioInput = nullptr;
+    }
+    if (m_audioOutput) {
+        m_audioOutput->stop();
+        m_audioOutput->deleteLater();
+        m_audioOutput = nullptr;
+    }
+
+    m_localVideoEnabled = false;
+    m_localAudioEnabled = false;
+    m_localAudioMuted = false;
+    m_screenSharing = false;
+    m_speakerTesting = false;
 
     m_initialized = false;
 }
@@ -203,6 +230,9 @@ void AudioVideoEngine::stopLocalAudio()
     }
 
     stopAudioLevelMonitoring();
+    if (m_audioInput) {
+        m_audioInput->stop();
+    }
     m_localAudioEnabled = false;
     emit localAudioStateChanged(false);
 }
@@ -378,6 +408,76 @@ void AudioVideoEngine::stopAudioLevelMonitoring()
 int AudioVideoEngine::getLocalAudioLevel() const
 {
     return m_localAudioLevel;
+}
+
+namespace {
+class SineWaveGenerator : public QIODevice {
+public:
+    SineWaveGenerator(int sampleRate, int frequencyHz, QObject *parent = nullptr)
+        : QIODevice(parent), m_sampleRate(sampleRate), m_frequency(frequencyHz), m_phase(0.0) { open(QIODevice::ReadOnly); }
+
+    qint64 readData(char *data, qint64 maxlen) override {
+        const int bytesPerSample = 2; // int16
+        const int channels = 2; // stereo
+        const int samples = (int)(maxlen / (bytesPerSample * channels));
+        const double twoPiF = 2.0 * M_PI * m_frequency;
+        const double amplitude = 0.3; // 30% of full scale
+        for (int i = 0; i < samples; ++i) {
+            double value = amplitude * qSin(m_phase);
+            m_phase += twoPiF / m_sampleRate;
+            if (m_phase > 2.0 * M_PI) m_phase -= 2.0 * M_PI;
+            const qint16 sampleVal = static_cast<qint16>(value * 32767);
+            // little-endian write to two channels
+            const int base = i * bytesPerSample * channels;
+            data[base + 0] = static_cast<char>(sampleVal & 0xFF);
+            data[base + 1] = static_cast<char>((sampleVal >> 8) & 0xFF);
+            data[base + 2] = static_cast<char>(sampleVal & 0xFF);
+            data[base + 3] = static_cast<char>((sampleVal >> 8) & 0xFF);
+        }
+        return samples * bytesPerSample * channels;
+    }
+
+    qint64 writeData(const char *, qint64) override { return 0; }
+    bool isSequential() const override { return true; }
+    qint64 bytesAvailable() const override { return 4096 + QIODevice::bytesAvailable(); }
+
+private:
+    int m_sampleRate;
+    int m_frequency;
+    double m_phase;
+};
+}
+
+bool AudioVideoEngine::startSpeakerTest(int frequencyHz)
+{
+    if (m_speakerTesting) return true;
+    if (!m_audioOutput) {
+        setupLocalAudio();
+        if (!m_audioOutput) return false;
+    }
+    stopSpeakerTest();
+    m_speakerTestSource = new SineWaveGenerator(m_settings.audioSampleRate, frequencyHz, this);
+    m_audioOutput->start(m_speakerTestSource);
+    m_speakerTesting = true;
+    return true;
+}
+
+void AudioVideoEngine::stopSpeakerTest()
+{
+    if (!m_speakerTesting) return;
+    if (m_audioOutput) {
+        m_audioOutput->stop();
+    }
+    if (m_speakerTestSource) {
+        m_speakerTestSource->deleteLater();
+        m_speakerTestSource = nullptr;
+    }
+    m_speakerTesting = false;
+}
+
+bool AudioVideoEngine::isSpeakerTesting() const
+{
+    return m_speakerTesting;
 }
 
 void AudioVideoEngine::toggleLocalVideo()

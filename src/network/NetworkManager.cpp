@@ -402,9 +402,34 @@ void NetworkManager::handleMessage(const NetworkMessage &message)
     } else if (message.type == "participant_joined" || 
                message.type == "participant_left" ||
                message.type == "participant_update") {
-        handleParticipantMessage(message.data);
+        QJsonObject data = message.data;
+        // 兼容未带 action 的参与者消息：根据外层 type 推断 action
+        if (!data.contains("action")) {
+            if (message.type == "participant_joined") {
+                data["action"] = "joined";
+            } else if (message.type == "participant_left") {
+                data["action"] = "left";
+            } else if (message.type == "participant_update") {
+                if (data.contains("audioEnabled") || data.contains("videoEnabled") || data.contains("audioMuted")) {
+                    data["action"] = "av_state";
+                } else if (data.contains("screenSharing")) {
+                    data["action"] = "screen_share";
+                }
+            }
+        }
+        qDebug() << "Received participant message:" << data;
+        handleParticipantMessage(data);
     } else if (message.type == "system_message") {
-        handleSystemMessage(message.data);
+    handleSystemMessage(message.data);
+} else if (message.type == "webrtc_offer") {
+        QJsonObject data = message.data;
+        emit webrtcOfferReceived(message.from, data["fromName"].toString(), data["sdp"].toObject());
+    } else if (message.type == "webrtc_answer") {
+        QJsonObject data = message.data;
+        emit webrtcAnswerReceived(message.from, data["fromName"].toString(), data["sdp"].toObject());
+    } else if (message.type == "webrtc_candidate") {
+        QJsonObject data = message.data;
+        emit webrtcCandidateReceived(message.from, data["fromName"].toString(), data["candidate"].toObject());
     } else if (message.type == "pong") {
         qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
         m_currentPing = static_cast<int>(currentTime - m_lastPingTime);
@@ -442,9 +467,13 @@ void NetworkManager::handleParticipantMessage(const QJsonObject &data)
     QString participantId = data["participantId"].toString();
     QString participantName = data["participantName"].toString();
     QString action = data["action"].toString();
-    
+    // 如消息携带名称，优先广播名称更新，确保上层及时同步昵称
+    if (!participantName.isEmpty()) {
+        emit participantNameUpdated(participantId, participantName);
+    }
     if (action == "joined") {
         emit participantJoined(participantId, participantName);
+        qDebug() << "Emitting participantJoined signal for user:" << participantId;
     } else if (action == "left") {
         emit participantLeft(participantId);
     } else if (action == "av_state") {
@@ -535,4 +564,32 @@ void NetworkManager::sendPing()
     data["timestamp"] = m_lastPingTime;
     
     sendMessage("ping", data);
+}
+
+// WebRTC signaling senders
+void NetworkManager::sendWebRTCOffer(const QString &targetId, const QJsonObject &sdp)
+{
+    QJsonObject data;
+    data["meetingId"] = m_currentMeetingId;
+    data["targetId"] = targetId;
+    data["sdp"] = sdp;
+    sendMessage("webrtc_offer", data, targetId);
+}
+
+void NetworkManager::sendWebRTCAnswer(const QString &targetId, const QJsonObject &sdp)
+{
+    QJsonObject data;
+    data["meetingId"] = m_currentMeetingId;
+    data["targetId"] = targetId;
+    data["sdp"] = sdp;
+    sendMessage("webrtc_answer", data, targetId);
+}
+
+void NetworkManager::sendWebRTCCandidate(const QString &targetId, const QJsonObject &candidate)
+{
+    QJsonObject data;
+    data["meetingId"] = m_currentMeetingId;
+    data["targetId"] = targetId;
+    data["candidate"] = candidate;
+    sendMessage("webrtc_candidate", data, targetId);
 }

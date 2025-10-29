@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QTimer>
 #include <QMap>
+#include <QJsonObject>
 
 class AudioVideoEngine;
 class NetworkManager;
@@ -88,6 +89,16 @@ public:
     void muteAllParticipants();
     void unmuteAllParticipants();
 
+    // Pre-join preview: expose audio/video engine for device enumeration and widgets
+    AudioVideoEngine *getAudioVideoEngine() const;
+
+    // Network
+    void setServerUrl(const QString &serverUrl);
+    // WebRTC skeleton API
+    void initiateWebRTCOfferTo(const QString &userId);
+    void initiateWebRTCOffersToAll();
+    void sendWebRTCCandidateTo(const QString &userId, const QJsonObject &candidate);
+
 signals:
     // Meeting events
     void meetingCreated(const QString &meetingId);
@@ -120,6 +131,10 @@ signals:
     // Network events
     void networkQualityChanged(const QString &userId, int quality); // 0-5 scale
     void connectionStateChanged(bool connected);
+    // WebRTC signaling events (skeleton)
+    void webrtcOfferReady(const QString &toUserId, const QJsonObject &sdp);
+    void webrtcAnswerReady(const QString &toUserId, const QJsonObject &sdp);
+    void webrtcCandidateReady(const QString &toUserId, const QJsonObject &candidate);
 
 private slots:
     void onParticipantJoined(const QString &userId, const QString &userName);
@@ -129,6 +144,10 @@ private slots:
     void onChatMessageReceived(const QString &userId, const QString &message);
     void onNetworkQualityUpdate();
     void onConnectionStateChanged(bool connected);
+    // WebRTC signaling handlers
+    void onWebRTCOfferReceived(const QString &from, const QString &fromName, const QJsonObject &sdp);
+    void onWebRTCAnswerReceived(const QString &from, const QString &fromName, const QJsonObject &sdp);
+    void onWebRTCCandidateReceived(const QString &from, const QString &fromName, const QJsonObject &candidate);
 
 private:
     void initializeComponents();
@@ -141,6 +160,7 @@ private:
     AudioVideoEngine *m_audioVideoEngine;
     NetworkManager *m_networkManager;
     RecordingManager *m_recordingManager;
+    class PeerConnectionManager *m_peerConnectionManager; // fwd-declared to avoid header include
 
     // Meeting state
     bool m_isInMeeting;
@@ -155,6 +175,10 @@ private:
     bool m_isScreenSharing;
     bool m_isRecording;
     bool m_isHost;
+    // Minimal placeholder for WebRTC session state
+    QMap<QString, QJsonObject> m_pendingOffers; // fromUserId -> sdp
+    QMap<QString, QJsonObject> m_pendingAnswers; // fromUserId -> sdp
+    QMap<QString, QList<QJsonObject>> m_pendingCandidates; // fromUserId -> candidates
 
     // Timers
     QTimer *m_meetingDurationTimer;

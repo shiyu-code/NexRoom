@@ -51,6 +51,10 @@ public:
     void sendAudioVideoState(bool audioEnabled, bool videoEnabled, bool audioMuted);
     void sendScreenShareState(bool sharing);
     void sendParticipantUpdate(const QString &participantId, const QJsonObject &data);
+    // WebRTC signaling
+    void sendWebRTCOffer(const QString &targetId, const QJsonObject &sdp);
+    void sendWebRTCAnswer(const QString &targetId, const QJsonObject &sdp);
+    void sendWebRTCCandidate(const QString &targetId, const QJsonObject &candidate);
 
     // Network info
     QString getServerUrl() const;
@@ -70,8 +74,14 @@ signals:
     void fileMessageReceived(const QString &from, const QString &fromName, const QString &filePath, qint64 timestamp);
     void participantAudioVideoStateChanged(const QString &participantId, bool audioEnabled, bool videoEnabled, bool audioMuted);
     void participantScreenShareStateChanged(const QString &participantId, bool sharing);
+    // 当任何参与者相关消息中包含名称时，广播名称更新，便于上层保持昵称一致
+    void participantNameUpdated(const QString &participantId, const QString &participantName);
     void networkStatsUpdated(int ping, double uploadSpeed, double downloadSpeed);
     void networkError(const QString &error);
+    // WebRTC signaling
+    void webrtcOfferReceived(const QString &from, const QString &fromName, const QJsonObject &sdp);
+    void webrtcAnswerReceived(const QString &from, const QString &fromName, const QJsonObject &sdp);
+    void webrtcCandidateReceived(const QString &from, const QString &fromName, const QJsonObject &candidate);
 
 public slots:
     void startNetworkMonitoring();

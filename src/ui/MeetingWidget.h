@@ -82,6 +82,8 @@ private:
     // State
     LayoutMode m_layoutMode;
     QMap<QString, QFrame*> m_participantFrames;
+    QMap<QString, QLabel*> m_micIcons;
+    QMap<QString, QLabel*> m_cameraIcons;
     bool m_isAudioMuted;
     bool m_isVideoMuted;
     bool m_isScreenSharing;

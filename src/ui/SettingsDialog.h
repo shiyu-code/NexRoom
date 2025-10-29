@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QGroupBox>
 #include <QSpinBox>
+#include <QLineEdit>
 
 class SettingsDialog : public QDialog
 {
@@ -25,6 +26,20 @@ public:
     // Jump to Audio/Video tab for quick access from other dialogs
     void showAudioVideoTab();
 
+    // Detach the tab content for embedding into another widget (no dialog buttons)
+    // Returns the tab widget reparented to the provided parent and wires auto-save
+    QWidget* detachContentForEmbed(QWidget* parent);
+
+    // Apply language to all settings tabs and visible texts
+    void applyLanguage(const QString &locale);
+
+    // Apply current theme to settings UI (used when embedded in MainWindow)
+    void applyTheme();
+
+signals:
+    void languageChanged(const QString &locale);
+    void networkSettingsApplied(const QString &serverUrl);
+
 private slots:
     void onOkClicked();
     void onCancelClicked();
@@ -35,7 +50,6 @@ private:
     void setupGeneralTab();
     void setupAudioVideoTab();
     void setupNetworkTab();
-    void applyTheme();
     void loadSettings();
     void saveSettings();
 
@@ -48,7 +62,7 @@ private:
     QComboBox *m_themeComboBox;
     QComboBox *m_languageComboBox;
     QCheckBox *m_startupCheckBox;
-    QCheckBox *m_trayCheckBox;
+    
     
     // Audio/Video tab
     QWidget *m_audioVideoTab;
@@ -60,6 +74,7 @@ private:
     
     // Network tab
     QWidget *m_networkTab;
+    QLineEdit *m_serverUrlEdit;
     QSpinBox *m_portSpinBox;
     QCheckBox *m_autoConnectCheckBox;
     
