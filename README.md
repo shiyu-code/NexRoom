@@ -1,188 +1,183 @@
 # NexRoom
 
-一个轻量级、现代化的桌面视频会议应用（Qt 5 / C++）。主打“即开即用、稳定可靠”的会议体验，具备会议控制、聊天侧栏、系统托盘集成与主题切换等特性。
+一个用 C++ 与 Qt 5 构建的轻量、现代的桌面视频会议应用。项目聚焦“即开即用、稳定可靠”的会议体验，具备会议管理、信令对接、本地媒体预览、系统托盘与主题切换等能力，并为后续接入原生 WebRTC 做好了架构与构建脚手架。
 
-**关键词**：Qt Widgets、视频会议 UI、系统托盘、主题管理、CMake、Windows
+关键词：Qt 5、C++17、WebSocket、WebRTC（预留）、CMake、Windows 桌面
+
+## 当前状态
+- 会议流程与信令通路已打通：客户端可与信令服务器交换 `offer/answer/ice-candidate` 消息。
+- 本地音视频预览就绪：基于 `QtMultimedia`，可枚举/选择设备并预览。
+- 资源管理稳定：针对频繁入会/离会、窗口开合的内存与句柄泄露进行治理。
+- WebRTC 连接为桩实现（Stub）：`PeerConnectionManager` 目前未集成 `libwebrtc`，暂不具备真实端到端音视频传输能力。
+
+下一步工作是集成 `libwebrtc` 实现音视频通话（推荐先打通“仅音频”）。
 
 ## 功能特性
-- 主界面首页：显示品牌、日期与会议概览，提供“快速会议/加入会议/预定会议/共享屏幕”四个入口按钮。
-- 会议页面：左侧视频区域与右侧聊天侧栏并排布局，支持聊天消息与文件展示。
-- 控件栏：麦克风、摄像头、屏幕共享、录制、离开会议、聊天开关等控件（按钮样式随主题动态更新）。
-- 系统托盘集成：最小化/关闭时可隐藏到托盘，托盘菜单提供“显示主窗口”“退出”操作。
-- 设置对话框：主题（浅色/深色/跟随系统）、语言占位、启动与托盘行为、音视频设备与音量、网络端口与自动连接等设定（持久化到 `QSettings`）。
-- 主题管理：统一的 `ThemeManager` 管理颜色与样式，支持主题切换信号驱动 UI 实时刷新。
-- 启动稳定性优化：避免无窗口时自动退出、移除初始淡出导致透明的问题、主窗口显示后主动 `raise/activateWindow`。
+- 会议管理：创建/加入/离开会议；会中状态同步与基础控制。
+- 信令系统：基于 WebSocket 与后端服务器进行 WebRTC 信令交互。
+- 本地媒体：摄像头/麦克风设备枚举与预览，开关与音量设置。
+- UI 框架：主页入口、会议窗口（视频区 + 聊天侧栏 + 控制栏）、设置对话框（主题/设备/网络）。
+- 主题与托盘：浅色/深色/系统主题切换；最小化到托盘与托盘菜单。
 
 ## 架构概览
-项目采用模块化分层设计，主要目录与职责如下：
 
-- `src/ui/`
-  - `MainWindow`：应用主框架，首页/会议页堆叠、系统托盘、连接关系、动画与主题应用。
-  - `MeetingWidget`：会议视频区域与控制栏（音频/视频/共享/录制/离开/聊天）。
-  - `ChatWidget`：聊天侧栏，接收/展示消息与文件。
-  - `SettingsDialog`：设置页，读写 `QSettings` 并触发主题切换。
+```mermaid
+graph TD
+  %% 简化版：避免特殊形状/HTML/多标签，提升兼容性
+  subgraph UI
+    A[MainWindow]
+    B[MeetingWindow]
+    C[JoinMeetingDialog]
+    D[SettingsDialog]
+  end
 
-- `src/core/`
-  - `MeetingManager`：会议核心逻辑的抽象入口，提供聊天消息、文件发送、录制控制、屏幕共享开关等接口，向 UI 发出事件信号（如消息接收）。
+  subgraph Core
+    E[MeetingManager]
+  end
 
-- `src/media/`
-  - `AudioVideoEngine`、`RecordingManager`：音视频引擎与录制管理的占位实现，便于后续对接真实媒体栈。
+  subgraph Media
+    F[AudioVideoEngine]
+    G[PeerConnectionManager - Native]
+  end
 
-- `src/network/`
-  - `NetworkManager`：网络层占位，提供基础连接参数（端口、自动连接）管理与后续扩展点。
+  subgraph Network
+    H[NetworkManager]
+    I[Signaling Server]
+  end
 
-- `src/utils/`
-  - `ThemeManager`：集中管理主题颜色与样式（主窗口、按钮、会议/聊天控件），支持 `themeChanged` 信号用于 UI 动态更新。
+  A --> E
+  B --> E
+  C --> E
+  D --> E
 
-### 关键交互与信号
-- `MeetingWidget` 的控制信号（如 `audioToggled`、`videoToggled`、`screenShareToggled`、`recordingToggled`、`leaveMeetingRequested`、`chatToggled`）由 `MainWindow` 转发到 `MeetingManager` 或用于切换聊天可见性。
-- `MeetingManager` 的聊天/文件接收信号由 `MainWindow` 处理并转交给 `ChatWidget` 展示。
-- `ThemeManager::themeChanged` 由 `MainWindow` 监听，触发 `applyCurrentTheme()` 统一刷新样式。
-- 托盘图标激活事件用于显示主窗口或处理点击行为。
+  E --> F
+  E --> G
+  E --> H
+
+  F --> B
+  G --> B
+
+  H --> I
+  I --> H
+
+  G --> E
+  E --> H
+```
+
+如若渲染环境不支持 Mermaid，可参考如下 ASCII 结构示意：
+
+```
+[UI]
+  MainWindow, MeetingWindow, JoinMeetingDialog, SettingsDialog
+        │ (交互)
+        ▼
+  MeetingManager (Core)
+   │           │             │
+   ▼           ▼             ▼
+AudioVideoEngine   PeerConnectionManager   NetworkManager
+   │(本地预览)           │(远端媒体)          │(WebSocket)
+   ▼                    ▼                  ▼
+MeetingWindow      MeetingWindow      Signaling Server
+```
+
+### 核心模块职责
+- UI 层（`src/ui`）
+  - `MainWindow`/`MeetingWindow`/`SettingsDialog` 等界面组件与交互逻辑。
+  - 用户动作经由 `MeetingManager` 下发到媒体/网络层。
+- 核心层（`src/core`）
+  - `MeetingManager`：统一调度与状态机，协调信令与媒体模块。
+- 媒体层（`src/media`）
+  - `AudioVideoEngine`：本地音视频设备管理与预览（基于 QtMultimedia）。
+  - `PeerConnectionManager`：WebRTC 对等连接抽象；`NativePeerConnectionManager` 提供原生模式/桩模式运行时提示与后续对接点。
+- 网络层（`src/network`）
+  - `NetworkManager`：与信令服务器建立 WebSocket 连接，收发会控/信令消息。
+
+## 技术栈
+- 框架与语言：Qt 5.15.x、C++17
+- 构建系统：CMake（支持 MinGW 与 MSVC；推荐 MSVC 以对接 WebRTC）
+- 信令：`QWebSocket`（WebSocket）
+- 媒体（本地）：`QtMultimedia`
+- 实时通信（计划）：`libwebrtc`（通过 `ENABLE_NATIVE_WEBRTC` 切换）
+- 平台：Windows 10/11（当前主要开发/测试平台；具备跨平台潜力）
 
 ## 目录结构
 ```
 NexRoom/
 ├── resources/           # 资源（图标、qrc）
+├── server/              # Node.js 信令服务器（开发与联调用）
 ├── src/
-│   ├── core/            # 会议逻辑入口（MeetingManager）
-│   ├── media/           # 媒体引擎与录制（占位实现）
-│   ├── network/         # 网络管理（占位实现）
-│   ├── ui/              # 界面层（MainWindow/MeetingWidget/ChatWidget/SettingsDialog）
-│   └── utils/           # 公共工具（ThemeManager）
-├── translations/        # 语言包（Qt 自带）
-├── build/               # 构建输出（可执行、Qt 依赖）
+│   ├── core/            # 会议逻辑（MeetingManager）
+│   ├── media/           # 本地媒体与 PeerConnection 管理
+│   ├── network/         # 信令与网络
+│   ├── ui/              # UI 视图与交互
+│   └── utils/           # 公共工具（ThemeManager 等）
+├── translations/        # 语言包
 ├── CMakeLists.txt
 └── README.md
 ```
 
-## 环境要求
-- 操作系统：Windows 10/11
-- 工具链：CMake ≥ 3.20、MinGW 或 MSVC（当前示例使用 MinGW）
-- Qt 组件：Qt5Core、Qt5Gui、Qt5Widgets、Qt5Multimedia、Qt5MultimediaWidgets、Qt5Network、Qt5WebSockets、Qt5Svg
-
 ## 构建与运行
-使用 CMake 与 MinGW（示例）：
 
+### 1) 准备环境
+- Qt 5.15.2（或兼容版本），配置好对应的工具链环境变量。
+- CMake ≥ 3.16。
+- 编译器：
+  - Windows：MSVC 2019/2022（推荐）或 MinGW；
+  - 其他平台：Clang/GCC（未重点验证）。
+
+### 2) 构建客户端（示例：MSVC）
 ```
 git clone <repo>
 cd NexRoom
-mkdir build && cd build
-cmake -G "MinGW Makefiles" ..
-mingw32-make
-
-# 运行（确保依赖 DLL 已在 build 目录内）
-./NexRoom.exe
+cmake -S . -B build-msvc-x64 -G "Visual Studio 17 2022" -A x64
+cmake --build build-msvc-x64 --config Release
 ```
 
-提示：如果链接时报 `Permission denied`，通常是可执行正在运行，请结束 `NexRoom.exe` 后重试。
+注：若使用 MinGW，请改用 `-G "MinGW Makefiles"` 并以 `mingw32-make` 构建。
 
-### 开启调试日志（可选）
-在 PowerShell 中：
+### 3) 启动信令服务器（本地联调）
+```
+cd server
+npm install
+npm start
+```
+默认监听 `ws://localhost:12345`。
+
+### 4) 运行客户端
+- 在“设置”中确认信令服务器地址；
+- 启动两个客户端实例，用相同会议 ID 创建/加入会议，验证信令往返；
+- 当前不具备真实媒体传输，远端画面为占位（桩实现）。
+
+## 启用原生 WebRTC（可选，实验性）
+默认使用桩实现的 PeerConnection 以保证流程与信令可验证；要启用真实音视频传输：
+
+- 准备 WebRTC SDK：获取 MSVC x64 版 `libwebrtc`（或自行编译）。
+- 以 MSVC 生成工程，并设置 CMake 选项：`ENABLE_NATIVE_WEBRTC=ON`。
+- 配置头/库路径：`WEBRTC_INCLUDE_DIR`、`WEBRTC_LIB_DIR`（可用 CMake GUI/ccmake 设置缓存变量）。
+- 在 `CMakeLists.txt` 中补齐实际库名到 `target_link_libraries(NexRoom ...)`（已留占位注释）。
+- 运行时日志将打印：原生模式 `[WebRTC] Native mode enabled...`；桩模式 `[WebRTC] Stub mode active...`。
+
+建议路线：先打通“仅音频”，再接入视频与屏幕共享；确保与 `AudioVideoEngine::cleanup()` 的资源释放对称与幂等。
+
+## 使用说明
+- 主页入口：快速会议 / 加入会议 / 预定会议 / 共享屏幕（部分为占位）。
+- 会议窗口：视频区域 + 控制栏（麦克风/摄像头/共享/录制/离开/聊天）+ 聊天侧栏。
+- 设置页面：主题（浅/深/系统）、设备选择与音量、网络配置（信令地址等）。
+- 托盘行为：可配置最小化到托盘、托盘菜单“显示窗口/退出”。
+
+## 稳定性与诊断
+- 已处理：无窗口时提前退出、首启透明问题、显示后 `raise/activateWindow`、居中判空等。
+- 若链接时报 `Permission denied`：多为可执行正在运行，请退出后重试。
+- 调试日志：
 ```
 $env:QT_DEBUG_PLUGINS=1
 $env:QT_LOGGING_RULES='qt.qpa.*=true'
-./NexRoom.exe
 ```
 
-## 使用说明
-- 启动后进入首页，四个按钮分别对应：
-  - `快速会议`：发起快速会议（UI入口已就绪，后续可接入真实服务）。
-  - `加入会议`：加入既有会议（占位逻辑）。
-  - `预定会议`：会议日程（占位逻辑）。
-  - `共享屏幕`：开启屏幕共享（占位逻辑）。
-- 打开右上角“设置”可调整主题/语言、最小化到托盘、音视频设备与音量、网络端口与自动连接。
-- 会议页面右侧为聊天侧栏，接收 `MeetingManager` 的消息/文件事件并展示。
-- 系统托盘：最小化或关闭时（取决于设置），窗口可隐藏到托盘；右键菜单可“显示主窗口”或“退出”。
-
-## 配置项（QSettings）
-- `theme`：`light` / `dark` / `system`（保存时会转换为内部枚举）。
-- `minimizeToTray`：是否最小化/关闭时隐藏到托盘，默认 `true`。
-- `startup`：是否开机自启（当前为占位）。
-- 音视频相关：`micVolume`、`speakerVolume`、设备选择（占位）。
-- 网络相关：`serverPort`、`autoConnect`。
-
-## 稳定性与已知问题
-- 已修复：
-  - 应用在无可见窗口时提前退出的问题（禁用“最后窗口关闭即退出”）。
-  - 首次启动页面淡出导致界面透明的问题（初始页不使用动画切换，默认不透明度设为 1.0）。
-  - 主窗口显示后主动 `raise()/activateWindow()`，减少被系统压后台的情况。
-  - 居中逻辑对 `primaryScreen` 判空，避免极端环境异常。
-- 如遇“闪屏结束后界面消失”：
-  - 检查系统托盘是否有“NexRoom”图标，右键选择“显示主窗口”。
-  - 若无托盘图标，建议开启 Qt 调试日志并反馈日志。
-
-## 开发建议与后续规划
-- 媒体栈接入：将 `AudioVideoEngine` 接入实际的音视频 SDK（WebRTC 等），完善设备枚举与采集渲染。
-- 会议流程：完善 `MeetingManager` 的状态机（入会/退会/错误处理/重连）。
-- UI 优化：分页切换动画更细腻、按钮图标与文案统一、深色主题适配更多控件。
-- 国际化与本地化：补齐中文/英文文案与翻译。
-- 日志与诊断：启动阶段与会议阶段的文件日志、问题自检（依赖缺失/权限）。
+## 路线图（Roadmap）
+- 里程碑 A（音频）：集成 `libwebrtc`，打通端到端音频通话与静音控制。
+- 里程碑 B（视频）：接入视频轨与远端渲染，完善设备与编码配置。
+- 里程碑 C（增强）：屏幕共享、录制、TURN/NAT、弱网与重连、错误处理与日志。
 
 ---
-如需进一步定制或接入后端服务，请在 `src/core/MeetingManager.*` 与 `src/media/*` 中扩展实现，并在 `MainWindow::setupConnections()` 中追加信号槽转接。欢迎提出需求与改进建议。
-
-## 启用原生 WebRTC（可选，实验性）
-当前默认使用桩实现的 PeerConnection，用于打通会议流程与信令，不进行真实媒体传输。若需开启真实音视频通话，可按以下步骤集成原生 WebRTC：
-
-步骤概览（Windows/MSVC 推荐）：
-- 准备 WebRTC SDK：获取 MSVC x64 版 `libwebrtc`（或自行编译）；记录头文件与库目录。
-- 生成工程：使用 Visual Studio 生成器；在 CMake 中设置 `ENABLE_NATIVE_WEBRTC=ON`，并设置 `WEBRTC_INCLUDE_DIR`、`WEBRTC_LIB_DIR`（可在 CMake GUI/ccmake 中添加为缓存变量）。
-- 连接库：在 `CMakeLists.txt` 中根据实际 SDK 名称补齐 `target_link_libraries(NexRoom webrtc.lib ...)` 等条目（文件内已留注释占位）。
-- 编译运行：启动时日志会打印 `[WebRTC] Native mode enabled...` 表示启用原生模式；未启用时为 `[WebRTC] Stub mode active...`。
-
-建议路线：
-- 先完成“仅音频”的最小可用闭环，再接入视频与屏幕共享。
-- PC 与 Track 生命周期请与 `AudioVideoEngine::cleanup()` 保持幂等对称，避免设备句柄残留。
-
-
-## English Summary
-
-NexRoom is a lightweight desktop video meeting app built with Qt 5 (C++), focused on instant startup and reliable meeting UX. It offers a meeting UI with controls, a chat sidebar, system tray integration, and theme switching.
-
-Features
-- Home page with four quick actions: Quick Meeting, Join, Schedule, Screen Share.
-- Meeting page with video area and a chat sidebar.
-- Control bar with mic/camera/screen share/record/leave/chat toggle; styles react to theme changes.
-- System tray integration with configurable minimize-to-tray behavior.
-- Settings dialog backed by `QSettings`: theme, language placeholder, startup/tray, A/V devices and volumes, network port and auto-connect.
-- Central `ThemeManager` broadcasts `themeChanged` and provides styles for unified theming.
-- Startup robustness: avoid accidental transparency or premature exit; ensure the main window raises/activates on show.
-
-Architecture Overview
-- `src/ui/`: MainWindow, MeetingWidget, ChatWidget, SettingsDialog.
-- `src/core/`: MeetingManager (meeting logic abstraction, signals for UI).
-- `src/media/`: AudioVideoEngine, RecordingManager (placeholders, ready for SDK integration).
-- `src/network/`: NetworkManager (basic config and extension points).
-- `src/utils/`: ThemeManager (central styles and theme signal).
-
-Build & Run (Windows + MinGW)
-```
-git clone <repo>
-cd NexRoom
-mkdir build && cd build
-cmake -G "MinGW Makefiles" ..
-mingw32-make
-./NexRoom.exe
-```
-Tip: If you see `Permission denied` during link, ensure `NexRoom.exe` is not running.
-
-Usage
-- Launch to the Home page and pick an action.
-- Open Settings to configure theme and tray behavior, A/V and network settings.
-- On the Meeting page, use the control bar and chat sidebar.
-- System tray menu provides Show Window and Exit.
-
-Configuration (`QSettings`)
-- `theme`: `light`/`dark`/`system`.
-- `minimizeToTray`: default `true`.
-- `startup`: placeholder.
-- A/V volumes and devices (placeholders).
-- Network `serverPort` and `autoConnect`.
-
-Status & Next Steps
-- UI and core flow are in place; theming and tray behavior are reactive and configurable.
-- Media and network layers are placeholders pending SDK/service integration.
-- Planned: WebRTC integration, meeting state machine, refined animations, i18n, file logging.
-
-For the full English documentation, see `README_EN.md`.
+如需二次开发或接入自有后端，可从 `src/core/MeetingManager.*` 与 `src/media/*` 扩展，并在 `MainWindow::setupConnections()` 中追加信号/槽对接。
