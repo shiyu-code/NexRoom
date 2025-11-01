@@ -16,6 +16,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+// Forward declaration for local helper used before its definition
+static QJsonObject buildRtcConfigFromSettings();
+
 MeetingManager::MeetingManager(QObject *parent)
     : QObject(parent)
     , m_audioVideoEngine(nullptr)
@@ -167,6 +170,24 @@ void MeetingManager::initializeComponents()
             this, &MeetingManager::webrtcAnswerReady);
     connect(m_peerConnectionManager, &PeerConnectionManager::localIceCandidateReady,
             this, &MeetingManager::webrtcCandidateReady);
+
+    // Log remote media track events for quick validation (audio/video)
+    connect(m_peerConnectionManager, &PeerConnectionManager::remoteTrackAdded,
+            this, [](const QString &fromUserId, const QString &kind){
+                qInfo() << "[WebRTC] Remote track added:" << kind << "from" << fromUserId;
+            });
+    connect(m_peerConnectionManager, &PeerConnectionManager::remoteTrackRemoved,
+            this, [](const QString &fromUserId, const QString &kind){
+                qInfo() << "[WebRTC] Remote track removed:" << kind << "from" << fromUserId;
+            });
+
+    // Bridge local AV engine state to PeerConnectionManager (audio-first)
+    if (m_audioVideoEngine) {
+        connect(m_audioVideoEngine, &AudioVideoEngine::localAudioStateChanged, this,
+                [this](bool enabled){ if (m_peerConnectionManager) m_peerConnectionManager->onLocalAudioStateChanged(enabled, m_audioVideoEngine->isLocalAudioMuted()); });
+        connect(m_audioVideoEngine, &AudioVideoEngine::localVideoStateChanged, this,
+                [this](bool enabled){ if (m_peerConnectionManager) m_peerConnectionManager->onLocalVideoStateChanged(enabled, m_isVideoMuted); });
+    }
     
     // Initialize recording manager
     m_recordingManager = new RecordingManager(this);
@@ -179,7 +200,8 @@ void MeetingManager::initializeComponents()
 
     // Connect to server using saved or default URL; honor separate serverPort if provided
     QSettings settings;
-    QString serverUrl = settings.value("network/serverUrl", "ws://localhost:12345").toString();
+    // Prefer IPv4 loopback to avoid potential localhost/IPv6 resolution issues
+    QString serverUrl = settings.value("network/serverUrl", "ws://127.0.0.1:12345").toString();
     int serverPort = settings.value("serverPort", 12345).toInt();
     {
         QUrl url(serverUrl);
@@ -188,11 +210,43 @@ void MeetingManager::initializeComponents()
             serverUrl = url.toString();
         }
     }
+    qInfo() << "[Network] Connecting to signaling server:" << serverUrl;
     m_networkManager->connectToServer(serverUrl);
     m_networkManager->startNetworkMonitoring();
 
-    // 入会成功后，稍作延迟向所有已知成员发起 WebRTC 连接，确保回放的参会者已入表
+    // 入会成功后，初始化 PeerConnectionManager（仅主持人且未初始化），然后稍作延迟发起连接
     connect(this, &MeetingManager::meetingJoined, this, [this](const QString &){
+        if (m_isHost && m_peerConnectionManager && !m_peerInitialized) {
+            const QJsonObject rtcConfig = buildRtcConfigFromSettings();
+            m_peerConnectionManager->initialize(m_currentMeetingId, m_currentUserId, rtcConfig);
+            m_peerInitialized = true;
+            // 回放待处理信令，确保连接流程连续
+            if (!m_pendingOffers.isEmpty()) {
+                for (auto it = m_pendingOffers.begin(); it != m_pendingOffers.end(); ++it) {
+                    qInfo() << "[Signaling] Replaying pending offer from" << it.key();
+                    m_peerConnectionManager->onRemoteOffer(it.key(), it.value());
+                }
+                m_pendingOffers.clear();
+            }
+            if (!m_pendingAnswers.isEmpty()) {
+                for (auto it = m_pendingAnswers.begin(); it != m_pendingAnswers.end(); ++it) {
+                    qInfo() << "[Signaling] Replaying pending answer from" << it.key();
+                    m_peerConnectionManager->onRemoteAnswer(it.key(), it.value());
+                }
+                m_pendingAnswers.clear();
+            }
+            if (!m_pendingCandidates.isEmpty()) {
+                for (auto it = m_pendingCandidates.begin(); it != m_pendingCandidates.end(); ++it) {
+                    const QString from = it.key();
+                    const auto &list = it.value();
+                    qInfo() << "[Signaling] Replaying" << list.size() << "pending candidates from" << from;
+                    for (const auto &cand : list) {
+                        m_peerConnectionManager->onRemoteIceCandidate(from, cand);
+                    }
+                }
+                m_pendingCandidates.clear();
+            }
+        }
         QTimer::singleShot(150, this, [this](){ initiateWebRTCOffersToAll(); });
     });
     // 兼容网络层的入会成功信号（服务端 ack），同样调度一次，防止本地与网络时序差异
@@ -301,14 +355,11 @@ QString MeetingManager::createQuickMeeting()
     
     m_participants[m_currentUserId] = selfInfo;
 
-    // 初始化 PeerConnectionManager（加载配置化 ICE，带默认回退）
-    if (m_peerConnectionManager) {
-        const QJsonObject rtcConfig = buildRtcConfigFromSettings();
-        m_peerConnectionManager->initialize(m_currentMeetingId, m_currentUserId, rtcConfig);
-    }
+    // QuickMeeting: 延迟初始化 PeerConnectionManager 到收到入会成功后，避免早期崩溃风险
 
-    // 按偏好启动/停止本地音视频
+    // 初始化并按偏好启动/停止本地音视频
     if (m_audioVideoEngine) {
+        m_audioVideoEngine->initialize();
         if (m_autoConnectAudio) {
             m_audioVideoEngine->startLocalAudio();
         } else {
@@ -324,9 +375,10 @@ QString MeetingManager::createQuickMeeting()
     setAudioMuted(m_isAudioMuted);
     setVideoMuted(m_isVideoMuted);
     
-    // Start network manager
+    // 创建会议（一次性使用 create，而不是先 join 再 create）
     if (m_networkManager) {
-        // Pass current user info to network layer
+        qInfo() << "[MeetingManager] QuickMeeting creating network meeting" << meetingId
+                << "user" << m_currentUserId << "name" << m_userName;
         m_networkManager->createMeeting(meetingId, m_currentUserId, m_userName);
     }
     
@@ -405,6 +457,33 @@ bool MeetingManager::joinMeeting(const QString &meetingId, const QString &passwo
     if (m_peerConnectionManager) {
         const QJsonObject rtcConfig = buildRtcConfigFromSettings();
         m_peerConnectionManager->initialize(meetingId, m_currentUserId, rtcConfig);
+        m_peerInitialized = true;
+        // 回放待处理信令，确保连接流程连续
+        if (!m_pendingOffers.isEmpty()) {
+            for (auto it = m_pendingOffers.begin(); it != m_pendingOffers.end(); ++it) {
+                qInfo() << "[Signaling] Replaying pending offer from" << it.key();
+                m_peerConnectionManager->onRemoteOffer(it.key(), it.value());
+            }
+            m_pendingOffers.clear();
+        }
+        if (!m_pendingAnswers.isEmpty()) {
+            for (auto it = m_pendingAnswers.begin(); it != m_pendingAnswers.end(); ++it) {
+                qInfo() << "[Signaling] Replaying pending answer from" << it.key();
+                m_peerConnectionManager->onRemoteAnswer(it.key(), it.value());
+            }
+            m_pendingAnswers.clear();
+        }
+        if (!m_pendingCandidates.isEmpty()) {
+            for (auto it = m_pendingCandidates.begin(); it != m_pendingCandidates.end(); ++it) {
+                const QString from = it.key();
+                const auto &list = it.value();
+                qInfo() << "[Signaling] Replaying" << list.size() << "pending candidates from" << from;
+                for (const auto &cand : list) {
+                    m_peerConnectionManager->onRemoteIceCandidate(from, cand);
+                }
+            }
+            m_pendingCandidates.clear();
+        }
     }
 
     // Ensure engine is initialized, then start/stop audio/video according to preferences
@@ -733,9 +812,11 @@ void MeetingManager::onParticipantJoined(const QString &userId, const QString &u
     
     emit participantJoined(participant);
 
-    // Skeleton: auto initiate offer to newly joined participant (excluding self)
+    // 仅由 userId 较小的一侧发起 Offer，避免双方同时发起导致的信令冲突
     if (m_isInMeeting && userId != m_currentUserId) {
-        initiateWebRTCOfferTo(userId);
+        if (m_currentUserId < userId) {
+            initiateWebRTCOfferTo(userId);
+        }
     }
 }
 
@@ -811,6 +892,9 @@ void MeetingManager::cleanupMeeting()
     
     // Reset meeting info
     m_currentMeetingInfo = MeetingInfo();
+
+    // Reset peer initialization guard for next session
+    m_peerInitialized = false;
 }
 
 QString MeetingManager::generateMeetingId()
@@ -871,6 +955,8 @@ void MeetingManager::setServerUrl(const QString &serverUrl)
 void MeetingManager::onWebRTCOfferReceived(const QString &from, const QString &fromName, const QJsonObject &sdp)
 {
     Q_UNUSED(fromName);
+    qInfo() << "[Signaling] onWebRTCOfferReceived from" << from
+            << "sdp keys" << sdp.keys();
     m_pendingOffers[from] = sdp;
     if (m_peerConnectionManager) {
         m_peerConnectionManager->onRemoteOffer(from, sdp);
@@ -880,6 +966,8 @@ void MeetingManager::onWebRTCOfferReceived(const QString &from, const QString &f
 void MeetingManager::onWebRTCAnswerReceived(const QString &from, const QString &fromName, const QJsonObject &sdp)
 {
     Q_UNUSED(fromName);
+    qInfo() << "[Signaling] onWebRTCAnswerReceived from" << from
+            << "sdp keys" << sdp.keys();
     m_pendingAnswers[from] = sdp;
     if (m_peerConnectionManager) {
         m_peerConnectionManager->onRemoteAnswer(from, sdp);
@@ -889,6 +977,8 @@ void MeetingManager::onWebRTCAnswerReceived(const QString &from, const QString &
 void MeetingManager::onWebRTCCandidateReceived(const QString &from, const QString &fromName, const QJsonObject &candidate)
 {
     Q_UNUSED(fromName);
+    qInfo() << "[Signaling] onWebRTCCandidateReceived from" << from
+            << "candidate keys" << candidate.keys();
     m_pendingCandidates[from].append(candidate);
     if (m_peerConnectionManager) {
         m_peerConnectionManager->onRemoteIceCandidate(from, candidate);
@@ -900,7 +990,11 @@ void MeetingManager::initiateWebRTCOfferTo(const QString &userId)
 {
     if (userId.isEmpty() || userId == m_currentUserId) return;
     if (!m_isInMeeting || m_currentMeetingId.isEmpty()) return;
+    // 仅当本端 userId 更小（选举为发起方）才发起连接
+    if (!(m_currentUserId < userId)) return;
     if (m_peerConnectionManager) {
+        qInfo() << "[Signaling] Initiating WebRTC offer to" << userId
+                << "(elected: " << m_currentUserId << "<" << userId << ")";
         m_peerConnectionManager->startPeerConnectionWith(userId);
     }
 }
@@ -908,10 +1002,15 @@ void MeetingManager::initiateWebRTCOfferTo(const QString &userId)
 void MeetingManager::initiateWebRTCOffersToAll()
 {
     if (!m_isInMeeting) return;
+    qInfo() << "[Signaling] Initiating offers to all eligible participants";
     for (auto it = m_participants.begin(); it != m_participants.end(); ++it) {
         const QString &uid = it.key();
         if (uid != m_currentUserId) {
-            initiateWebRTCOfferTo(uid);
+            // 仅向 userId 更大的对端发起 Offer
+            if (m_currentUserId < uid) {
+                qInfo() << "[Signaling] Eligible target" << uid << "from" << m_currentUserId;
+                initiateWebRTCOfferTo(uid);
+            }
         }
     }
 }

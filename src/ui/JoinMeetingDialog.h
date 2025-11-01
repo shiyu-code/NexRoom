@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <QString>
+#include <QPointer>
 
 class QLabel;
 class QComboBox;
@@ -70,7 +71,7 @@ private:
     MeetingManager *m_meetingManager;
     QComboBox *m_cameraDeviceCombo;
     QComboBox *m_microphoneDeviceCombo;
-    QVideoWidget *m_previewWidget;
+    QPointer<QVideoWidget> m_previewWidget;
     QProgressBar *m_micLevelBar;
     QCheckBox *m_previewCameraCheck;
     QPushButton *m_speakerTestButton;

@@ -8,12 +8,34 @@
 #include <QSplashScreen>
 #include <QPixmap>
 #include <QTimer>
+#include <QByteArray>
+
+#ifdef _WIN32
+#ifdef _DEBUG
+#include <windows.h>
+#include <cstdio>
+#endif
+#endif
 
 #include "ui/MainWindow.h"
 #include "utils/ThemeManager.h"
 
 int main(int argc, char *argv[])
 {
+    // In Debug on Windows, allocate a console and force Qt to log to stderr
+#ifdef _WIN32
+#ifdef _DEBUG
+    AllocConsole();
+    FILE* fp;
+    freopen_s(&fp, "CONOUT$", "w", stdout);
+    freopen_s(&fp, "CONOUT$", "w", stderr);
+    // Ensure no buffering so logs appear immediately
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    qputenv("QT_FORCE_STDERR_LOGGING", QByteArray("1"));
+#endif
+#endif
+
     // Enable high DPI scaling
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
@@ -29,8 +51,12 @@ int main(int argc, char *argv[])
     app.setOrganizationName("NexRoom Team");
     app.setOrganizationDomain("nexroom.com");
     
-    // Set application icon
-    app.setWindowIcon(QIcon(":/icons/app_icon.png"));
+    QIcon appIconSvg(":/icons/app_icon.svg");
+    if (!appIconSvg.isNull()) {
+        app.setWindowIcon(appIconSvg);
+    } else {
+        app.setWindowIcon(QIcon(":/icons/app_icon.png"));
+    }
     
     // Create application data directory
     QString appDataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);

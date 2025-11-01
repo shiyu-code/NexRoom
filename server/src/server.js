@@ -31,6 +31,7 @@ const wss = new WebSocket.Server({ port: PORT });
 console.log(`[SignalServer] Listening on ws://localhost:${PORT}`);
 
 wss.on('connection', (ws) => {
+  console.log('[SignalServer] Client connected');
   ws._userId = null;
   ws._userName = null;
   ws._meetingId = null;
@@ -56,6 +57,8 @@ wss.on('connection', (ws) => {
         ws._userId = userId;
         ws._userName = userName || userId;
         ws._meetingId = meetingId;
+
+        console.log(`[SignalServer] ${action} meeting`, meetingId, 'user', userId, 'name', ws._userName, 'room size', room.size);
 
         // ack to requester
         ws.send(JSON.stringify({
@@ -109,6 +112,8 @@ wss.on('connection', (ws) => {
         if (room.has(userId)) room.delete(userId);
         if (room.size === 0) rooms.delete(meetingId);
 
+        console.log('[SignalServer] leave meeting', meetingId, 'user', userId, 'name', name, 'room size', room.size || 0);
+
         // ack
         ws.send(JSON.stringify({
           type: 'meeting_response',
@@ -146,6 +151,7 @@ wss.on('connection', (ws) => {
     const senderName = room?.get(from)?.name || ws._userName || from;
 
     if (type === 'chat_message') {
+      console.log('[SignalServer] chat_message meeting', meetingId, 'from', from, 'name', senderName, 'text', data?.message || '', 'room size', room ? room.size : 0);
       const out = {
         type: 'chat_message',
         from,
@@ -266,6 +272,8 @@ wss.on('connection', (ws) => {
       const name = room?.get(userId)?.name || userId;
       if (room?.has(userId)) room.delete(userId);
       if (room && room.size === 0) rooms.delete(meetingId);
+
+      console.log('[SignalServer] ws close. meeting', meetingId, 'user', userId, 'name', name, 'room size', room ? room.size : 0);
 
       broadcastToRoom(meetingId, {
         type: 'participant_left',

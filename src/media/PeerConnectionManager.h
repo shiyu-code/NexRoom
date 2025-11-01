@@ -30,6 +30,11 @@ public:
     virtual void onRemoteAnswer(const QString &fromUserId, const QJsonObject &sdp) = 0;
     virtual void onRemoteIceCandidate(const QString &fromUserId, const QJsonObject &candidate) = 0;
 
+    // Local media state notifications (default no-op). Native implementation
+    // may add/remove tracks accordingly when libwebrtc is enabled.
+    virtual void onLocalAudioStateChanged(bool enabled, bool muted) {}
+    virtual void onLocalVideoStateChanged(bool enabled, bool muted) {}
+
 signals:
     // Outgoing signaling events to be forwarded by the app’s signaling layer
     void localOfferReady(const QString &toUserId, const QJsonObject &sdp);

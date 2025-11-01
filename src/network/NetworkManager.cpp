@@ -65,6 +65,7 @@ bool NetworkManager::connectToServer(const QString &serverUrl)
     connect(m_webSocket, &QWebSocket::textMessageReceived, this, &NetworkManager::onWebSocketMessageReceived);
 
     // Connect to server
+    qInfo() << "[Network] Attempting WebSocket connection to" << serverUrl;
     QUrl url(serverUrl);
     m_webSocket->open(url);
 
@@ -82,7 +83,9 @@ void NetworkManager::disconnectFromServer()
             QJsonObject data;
             data["meetingId"] = m_currentMeetingId;
             data["userId"] = m_currentUserId;
-            sendMessage("leave_meeting", data);
+            // Align with server protocol: use meeting_operation with action "leave"
+            data["action"] = "leave";
+            sendMessage("meeting_operation", data);
         }
 
         m_webSocket->close();
@@ -172,7 +175,10 @@ void NetworkManager::sendChatMessage(const QString &message)
     data["meetingId"] = m_currentMeetingId;
     data["message"] = message;
     data["timestamp"] = QDateTime::currentMSecsSinceEpoch();
-
+    qInfo() << "[Chat] Sending chat_message"
+            << "meeting" << m_currentMeetingId
+            << "from" << m_currentUserId
+            << "text" << message;
     sendMessage("chat_message", data);
 }
 
@@ -423,12 +429,21 @@ void NetworkManager::handleMessage(const NetworkMessage &message)
     handleSystemMessage(message.data);
 } else if (message.type == "webrtc_offer") {
         QJsonObject data = message.data;
+        qInfo() << "[Signaling] Received webrtc_offer from" << message.from
+                << "target" << data["targetId"].toString()
+                << "meeting" << data["meetingId"].toString();
         emit webrtcOfferReceived(message.from, data["fromName"].toString(), data["sdp"].toObject());
     } else if (message.type == "webrtc_answer") {
         QJsonObject data = message.data;
+        qInfo() << "[Signaling] Received webrtc_answer from" << message.from
+                << "target" << data["targetId"].toString()
+                << "meeting" << data["meetingId"].toString();
         emit webrtcAnswerReceived(message.from, data["fromName"].toString(), data["sdp"].toObject());
     } else if (message.type == "webrtc_candidate") {
         QJsonObject data = message.data;
+        qInfo() << "[Signaling] Received webrtc_candidate from" << message.from
+                << "target" << data["targetId"].toString()
+                << "meeting" << data["meetingId"].toString();
         emit webrtcCandidateReceived(message.from, data["fromName"].toString(), data["candidate"].toObject());
     } else if (message.type == "pong") {
         qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
@@ -454,6 +469,11 @@ void NetworkManager::handleMeetingMessage(const QJsonObject &data)
 
 void NetworkManager::handleChatMessage(const QJsonObject &data)
 {
+    qInfo() << "[Chat] Received chat_message"
+            << "from" << data["from"].toString()
+            << "name" << data["fromName"].toString()
+            << "text" << data["message"].toString()
+            << "ts" << data["timestamp"].toVariant().toLongLong();
     emit chatMessageReceived(
         data["from"].toString(),
         data["fromName"].toString(),
@@ -468,6 +488,9 @@ void NetworkManager::handleParticipantMessage(const QJsonObject &data)
     QString participantName = data["participantName"].toString();
     QString action = data["action"].toString();
     // 如消息携带名称，优先广播名称更新，确保上层及时同步昵称
+    qInfo() << "[Participant]" << action
+            << "id" << participantId
+            << "name" << participantName;
     if (!participantName.isEmpty()) {
         emit participantNameUpdated(participantId, participantName);
     }
@@ -573,6 +596,9 @@ void NetworkManager::sendWebRTCOffer(const QString &targetId, const QJsonObject 
     data["meetingId"] = m_currentMeetingId;
     data["targetId"] = targetId;
     data["sdp"] = sdp;
+    qInfo() << "[Signaling] Sending webrtc_offer to" << targetId
+            << "meeting" << m_currentMeetingId
+            << "from" << m_currentUserId;
     sendMessage("webrtc_offer", data, targetId);
 }
 
@@ -582,6 +608,9 @@ void NetworkManager::sendWebRTCAnswer(const QString &targetId, const QJsonObject
     data["meetingId"] = m_currentMeetingId;
     data["targetId"] = targetId;
     data["sdp"] = sdp;
+    qInfo() << "[Signaling] Sending webrtc_answer to" << targetId
+            << "meeting" << m_currentMeetingId
+            << "from" << m_currentUserId;
     sendMessage("webrtc_answer", data, targetId);
 }
 
@@ -591,5 +620,8 @@ void NetworkManager::sendWebRTCCandidate(const QString &targetId, const QJsonObj
     data["meetingId"] = m_currentMeetingId;
     data["targetId"] = targetId;
     data["candidate"] = candidate;
+    qInfo() << "[Signaling] Sending webrtc_candidate to" << targetId
+            << "meeting" << m_currentMeetingId
+            << "from" << m_currentUserId;
     sendMessage("webrtc_candidate", data, targetId);
 }

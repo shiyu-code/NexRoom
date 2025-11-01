@@ -7,6 +7,7 @@
 #include <QAudioInput>
 #include <QAudioOutput>
 #include <QVideoWidget>
+#include <QPointer>
 #include <QMediaRecorder>
 #include <QAudioRecorder>
 #include <QTimer>
@@ -134,7 +135,7 @@ private:
     // Local media
     QCamera *m_camera;
     QCameraViewfinder *m_viewfinder;
-    QVideoWidget *m_localVideoWidget;
+    QPointer<QVideoWidget> m_localVideoWidget;
     QAudioInput *m_audioInput;
     QAudioOutput *m_audioOutput;
 

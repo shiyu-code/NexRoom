@@ -13,6 +13,39 @@
 #include <QPainter>
 #include <QtMath>
 
+// Helper badge icons drawn at runtime to avoid resource PNG decoding
+static QPixmap makeMicBadge(bool muted)
+{
+    QPixmap gen(18, 18);
+    gen.fill(Qt::transparent);
+    QPainter p(&gen);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QColor col = muted ? QColor(255, 77, 79) : QColor(82, 196, 26);
+    p.setBrush(col);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(0, 0, 18, 18);
+    p.end();
+    return gen;
+}
+
+static QPixmap makeCamBadge(bool enabled)
+{
+    QPixmap gen(18, 18);
+    gen.fill(Qt::transparent);
+    QPainter p(&gen);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QColor body = enabled ? QColor(82, 196, 26) : QColor(130, 130, 130);
+    p.setBrush(body);
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(2, 4, 14, 10, 2, 2);
+    if (enabled) {
+        p.setBrush(QColor(255, 255, 255, 180));
+        p.drawEllipse(12, 7, 3, 3);
+    }
+    p.end();
+    return gen;
+}
+
 MeetingWidget::MeetingWidget(QWidget *parent)
     : QWidget(parent)
     , m_mainLayout(nullptr)
@@ -187,8 +220,7 @@ void MeetingWidget::addParticipant(const QString &userId, const QString &userNam
     micIcon->setFixedSize(20, 20);
     micIcon->setStyleSheet("QLabel { background: transparent; } ");
     {
-        QPixmap pm(":/icons/audio_off.png");
-        micIcon->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        micIcon->setPixmap(makeMicBadge(true));
     }
 
     QLabel *camIcon = new QLabel();
@@ -197,8 +229,7 @@ void MeetingWidget::addParticipant(const QString &userId, const QString &userNam
     camIcon->setFixedSize(20, 20);
     camIcon->setStyleSheet("QLabel { background: transparent; } ");
     {
-        QPixmap pm(":/icons/video_off.png");
-        camIcon->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        camIcon->setPixmap(makeCamBadge(false));
     }
 
     QHBoxLayout *bottomRow = new QHBoxLayout();
@@ -259,12 +290,10 @@ void MeetingWidget::updateParticipantVideo(const QString &userId, bool enabled)
         QLabel *cam = m_cameraIcons[userId];
         if (cam) {
             if (enabled) {
-                QPixmap pm(":/icons/video_on.png");
-                cam->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                cam->setPixmap(makeCamBadge(true));
                 cam->setToolTip(tr("视频打开"));
             } else {
-                QPixmap pm(":/icons/video_off.png");
-                cam->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                cam->setPixmap(makeCamBadge(false));
                 cam->setToolTip(tr("视频已关闭"));
             }
         }
@@ -281,12 +310,10 @@ void MeetingWidget::updateParticipantAudio(const QString &userId, bool muted)
         QLabel *mic = m_micIcons[userId];
         if (mic) {
             if (muted) {
-                QPixmap pm(":/icons/audio_off.png");
-                mic->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                mic->setPixmap(makeMicBadge(true));
                 mic->setToolTip(tr("已静音"));
             } else {
-                QPixmap pm(":/icons/audio_on.png");
-                mic->setPixmap(pm.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                mic->setPixmap(makeMicBadge(false));
                 mic->setToolTip(tr("音频打开"));
             }
         }

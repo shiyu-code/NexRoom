@@ -1,6 +1,7 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
     <qresource>
+        <file>icons/app_icon.svg</file>
         <file>icons/app_icon.png</file>
         <file>icons/video_on.png</file>
         <file>icons/video_off.png</file>

@@ -96,17 +96,78 @@ add_executable(NexRoom
 # Feature toggle: native libwebrtc integration (off by default)
 option(ENABLE_NATIVE_WEBRTC "Enable native libwebrtc integration" OFF)
 if(ENABLE_NATIVE_WEBRTC)
-    add_definitions(-DNATIVE_WEBRTC_ENABLED)
-    # Hints for integration (user to configure in MSVC build):
-    # set(WEBRTC_INCLUDE_DIR "" CACHE PATH "Path to libwebrtc include")
-    # set(WEBRTC_LIB_DIR "" CACHE PATH "Path to libwebrtc libs")
-    # if(WEBRTC_INCLUDE_DIR)
-    #     include_directories(${WEBRTC_INCLUDE_DIR})
-    # endif()
-    # if(WEBRTC_LIB_DIR)
-    #     link_directories(${WEBRTC_LIB_DIR})
-    # endif()
-    # target_link_libraries(NexRoom webrtc.lib) # Adjust to actual libs
+    # Define native webrtc compile switch for source code
+    target_compile_definitions(NexRoom PRIVATE NATIVE_WEBRTC_ENABLED)
+
+    # Allow passing paths via -DWEBRTC_INCLUDE_DIR / -DWEBRTC_LIB_DIR,
+    # or fall back to environment variables if provided.
+    if(NOT WEBRTC_INCLUDE_DIR AND DEFINED ENV{WEBRTC_INCLUDE_DIR})
+        set(WEBRTC_INCLUDE_DIR $ENV{WEBRTC_INCLUDE_DIR})
+    endif()
+    if(NOT WEBRTC_LIB_DIR AND DEFINED ENV{WEBRTC_LIB_DIR})
+        set(WEBRTC_LIB_DIR $ENV{WEBRTC_LIB_DIR})
+    endif()
+
+    set(WEBRTC_INCLUDE_DIR ${WEBRTC_INCLUDE_DIR} CACHE PATH "Path to libwebrtc include")
+    set(WEBRTC_LIB_DIR ${WEBRTC_LIB_DIR} CACHE PATH "Path to libwebrtc libs")
+
+    if(NOT WEBRTC_INCLUDE_DIR OR NOT WEBRTC_LIB_DIR)
+        message(FATAL_ERROR "ENABLE_NATIVE_WEBRTC requires WEBRTC_INCLUDE_DIR and WEBRTC_LIB_DIR.\n"
+                           "Set them via -DWEBRTC_INCLUDE_DIR=... -DWEBRTC_LIB_DIR=... or environment variables.")
+    endif()
+
+    message(STATUS "Using libwebrtc include: ${WEBRTC_INCLUDE_DIR}")
+    message(STATUS "Using libwebrtc libs: ${WEBRTC_LIB_DIR}")
+
+    # Include primary headers and abseil headers as recommended by vendor package
+    include_directories(${WEBRTC_INCLUDE_DIR})
+    if(EXISTS "${WEBRTC_INCLUDE_DIR}/third_party/abseil-cpp")
+        include_directories("${WEBRTC_INCLUDE_DIR}/third_party/abseil-cpp")
+    endif()
+
+    # Link the main webrtc library (MSVC: static .lib)
+    if(EXISTS "${WEBRTC_LIB_DIR}/webrtc.lib")
+        target_link_libraries(NexRoom "${WEBRTC_LIB_DIR}/webrtc.lib")
+    else()
+        message(FATAL_ERROR "webrtc.lib not found in ${WEBRTC_LIB_DIR}")
+    endif()
+
+    # Windows/MSVC recommended compile definitions and C++ standard requirements
+    if(MSVC)
+        target_compile_definitions(NexRoom PRIVATE WEBRTC_WIN NOMINMAX RTC_ENABLE_WIN_WGC
+            $<$<CONFIG:Debug>:_ITERATOR_DEBUG_LEVEL=0>)
+        # libwebrtc 5735 headers use designated initializers that require C++20 in MSVC.
+        # Explicitly force MSVC to use C++20 for this target.
+        set(CMAKE_CXX_STANDARD 20)
+        set(CMAKE_CXX_STANDARD_REQUIRED ON)
+        target_compile_options(NexRoom PRIVATE /std:c++20)
+
+        # Link required Windows system libraries referenced by libwebrtc
+        # - iphlpapi: GetAdaptersAddresses
+        # - winmm: timeBeginPeriod/timeEndPeriod/timeSetEvent/timeKillEvent/timeGetTime
+        # - secur32: SSPI (InitializeSecurityContextA, AcquireCredentialsHandleA, etc.)
+        # - msdmo: DMO helpers (MoInitMediaType/MoFreeMediaType)
+        # - wmcodecdspuuid: CLSID_CWMAudioAEC
+        # - strmiids: IID_IMediaBuffer
+        target_link_libraries(NexRoom iphlpapi winmm secur32 msdmo dmoguids wmcodecdspuuid strmiids)
+
+        # Match prebuilt libwebrtc runtime: force static CRT (/MT) for all configs.
+        # Many libwebrtc prebuilt packages ship only a Release-static (/MT) webrtc.lib.
+        # Using /MTd in Debug causes LNK2038 RuntimeLibrary mismatch against webrtc.lib.
+        # We therefore standardize on /MT for Debug and Release when native WebRTC is enabled.
+        set_property(TARGET NexRoom PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    endif()
+
+    # Build the isolated native implementation CU with stricter, Qt-macro-free settings
+    target_sources(NexRoom PRIVATE src/media/webrtc_native_impl.cpp)
+    set_source_files_properties(src/media/webrtc_native_impl.cpp PROPERTIES
+        COMPILE_DEFINITIONS "QT_NO_SIGNALS_SLOTS_KEYWORDS;NOMINMAX;WIN32_LEAN_AND_MEAN"
+    )
+    if(MSVC)
+        set_source_files_properties(src/media/webrtc_native_impl.cpp PROPERTIES
+            COMPILE_OPTIONS "/permissive-;/Zc:preprocessor"
+        )
+    endif()
 endif()
 
 # Link Qt5 libraries
@@ -127,6 +188,11 @@ if(WIN32)
     set_target_properties(NexRoom PROPERTIES
         WIN32_EXECUTABLE TRUE
     )
+    # For Debug configuration under MSVC, link as Console subsystem to show a console
+    # window for runtime logs when debugging.
+    if(MSVC)
+        target_link_options(NexRoom PRIVATE $<$<CONFIG:Debug>:/SUBSYSTEM:CONSOLE>)
+    endif()
     
     # Add Windows libraries for system integration
     target_link_libraries(NexRoom
@@ -134,6 +200,23 @@ if(WIN32)
         shell32
         ole32
     )
+
+    # Unify runtime output to a shared run directory (toolchain-separated)
+    # This avoids environment differences when launching the app.
+    set(RUNTIME_BASE_DIR "${CMAKE_SOURCE_DIR}/run")
+    if(MSVC)
+        set_target_properties(NexRoom PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${RUNTIME_BASE_DIR}/msvc/Debug"
+            RUNTIME_OUTPUT_DIRECTORY_RELEASE "${RUNTIME_BASE_DIR}/msvc/Release"
+            RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${RUNTIME_BASE_DIR}/msvc/RelWithDebInfo"
+            RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${RUNTIME_BASE_DIR}/msvc/MinSizeRel"
+        )
+    else()
+        # Single-config generators (e.g., MinGW Makefiles)
+        set_target_properties(NexRoom PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${RUNTIME_BASE_DIR}/mingw"
+        )
+    endif()
 endif()
 
 if(APPLE)

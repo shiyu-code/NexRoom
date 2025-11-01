@@ -441,6 +441,9 @@ void JoinMeetingDialog::cleanupPreview()
     engine->stopLocalVideo();
     engine->stopLocalAudio();
     engine->stopSpeakerTest();
+
+    // Avoid holding stale pointer to a UI-owned video widget
+    m_previewWidget = nullptr;
 }
 
 void JoinMeetingDialog::closeEvent(QCloseEvent *event)

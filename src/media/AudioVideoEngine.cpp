@@ -79,7 +79,6 @@ bool AudioVideoEngine::initialize()
     }
 
     setupLocalVideo();
-    setupLocalAudio();
 
     m_initialized = true;
     return true;
@@ -105,13 +104,13 @@ void AudioVideoEngine::cleanup()
     }
     m_participants.clear();
 
-    if (m_localVideoWidget) {
-        m_localVideoWidget->deleteLater();
-        m_localVideoWidget = nullptr;
-    }
+    // Do not delete local video widget here; it is owned by its parent if attached to UI
+    m_localVideoWidget = nullptr;
 
     // Release device objects and reset states to ensure full teardown
     if (m_camera) {
+    // Detach viewfinder to avoid dangling pointer into UI-owned widget
+    m_camera->setViewfinder(static_cast<QVideoWidget*>(nullptr));
         m_camera->stop();
         m_camera->deleteLater();
         m_camera = nullptr;
@@ -170,21 +169,14 @@ void AudioVideoEngine::setAudioInputDevice(const QString &deviceId)
 {
     if (m_settings.audioInputDevice != deviceId) {
         m_settings.audioInputDevice = deviceId;
-        
-        if (m_localAudioEnabled) {
-            stopLocalAudio();
-            setupLocalAudio();
-            startLocalAudio();
-        } else {
-            setupLocalAudio();
-        }
+        // Defer actual device object creation until needed by real capture pipeline
     }
 }
 
 void AudioVideoEngine::setAudioOutputDevice(const QString &deviceId)
 {
     m_settings.audioOutputDevice = deviceId;
-    setupLocalAudio();
+    // Output device is created lazily in startSpeakerTest
 }
 
 bool AudioVideoEngine::startLocalVideo()
@@ -205,6 +197,8 @@ void AudioVideoEngine::stopLocalVideo()
         return;
     }
 
+    // Detach viewfinder to avoid dangling pointer when UI deletes the widget
+    m_camera->setViewfinder(static_cast<QVideoWidget*>(nullptr));
     m_camera->stop();
     m_localVideoEnabled = false;
     emit localVideoStateChanged(false);
@@ -212,11 +206,11 @@ void AudioVideoEngine::stopLocalVideo()
 
 bool AudioVideoEngine::startLocalAudio()
 {
-    if (!m_audioInput || m_localAudioEnabled) {
-        return false;
+    if (m_localAudioEnabled) {
+        return true;
     }
 
-    // Start audio input
+    // Start audio monitoring/state regardless of hardware init; preview uses simulated levels
     m_localAudioEnabled = true;
     startAudioLevelMonitoring();
     emit localAudioStateChanged(true);
@@ -343,6 +337,14 @@ void AudioVideoEngine::updateParticipantAudioLevel(const QString &participantId,
 
 QVideoWidget* AudioVideoEngine::getLocalVideoWidget()
 {
+    // Recreate the video widget if it was deleted externally or not yet created
+    if (!m_localVideoWidget) {
+        m_localVideoWidget = new QVideoWidget();
+        m_localVideoWidget->setObjectName("localVideoWidget");
+        if (m_camera) {
+            m_camera->setViewfinder(m_localVideoWidget);
+        }
+    }
     return m_localVideoWidget;
 }
 
@@ -452,8 +454,30 @@ bool AudioVideoEngine::startSpeakerTest(int frequencyHz)
 {
     if (m_speakerTesting) return true;
     if (!m_audioOutput) {
-        setupLocalAudio();
-        if (!m_audioOutput) return false;
+        QAudioDeviceInfo outputDevice;
+        for (const QAudioDeviceInfo &deviceInfo : QAudioDeviceInfo::availableDevices(QAudio::AudioOutput)) {
+            if (deviceInfo.deviceName() == m_settings.audioOutputDevice) {
+                outputDevice = deviceInfo;
+                break;
+            }
+        }
+        if (outputDevice.isNull()) {
+            return false;
+        }
+
+        QAudioFormat outputFormat;
+        outputFormat.setSampleRate(m_settings.audioSampleRate);
+        outputFormat.setChannelCount(2);
+        outputFormat.setSampleSize(16);
+        outputFormat.setCodec("audio/pcm");
+        outputFormat.setByteOrder(QAudioFormat::LittleEndian);
+        outputFormat.setSampleType(QAudioFormat::SignedInt);
+
+        if (!outputDevice.isFormatSupported(outputFormat)) {
+            outputFormat = outputDevice.nearestFormat(outputFormat);
+        }
+
+        m_audioOutput = new QAudioOutput(outputDevice, outputFormat, this);
     }
     stopSpeakerTest();
     m_speakerTestSource = new SineWaveGenerator(m_settings.audioSampleRate, frequencyHz, this);
@@ -561,15 +585,15 @@ void AudioVideoEngine::setupLocalVideo()
 {
     // Clean up existing camera
     if (m_camera) {
+        // Ensure the camera no longer holds a pointer to a UI-owned viewfinder
+        m_camera->setViewfinder(static_cast<QVideoWidget*>(nullptr));
         m_camera->stop();
         m_camera->deleteLater();
         m_camera = nullptr;
     }
 
-    if (m_localVideoWidget) {
-        m_localVideoWidget->deleteLater();
-        m_localVideoWidget = nullptr;
-    }
+    // Do not delete m_localVideoWidget here: it may be owned by UI via layout.
+    // QPointer will auto-null if the widget gets deleted externally.
 
     // Find camera by device name
     QCameraInfo selectedCamera;
@@ -586,15 +610,17 @@ void AudioVideoEngine::setupLocalVideo()
 
     if (!selectedCamera.isNull()) {
         m_camera = new QCamera(selectedCamera, this);
-        m_localVideoWidget = new QVideoWidget();
-        m_localVideoWidget->setObjectName("localVideoWidget");
-        
-        m_camera->setViewfinder(m_localVideoWidget);
-        
+        // Delay creating/assigning the viewfinder until getLocalVideoWidget() is called
         connect(m_camera, QOverload<QCamera::State>::of(&QCamera::stateChanged),
                 this, &AudioVideoEngine::onCameraStateChanged);
         connect(m_camera, QOverload<QCamera::Error>::of(&QCamera::error),
                 this, &AudioVideoEngine::onCameraError);
+
+        // If a preview widget already exists (e.g., device switched while preview open),
+        // immediately bind it as the camera's viewfinder to keep UI consistent
+        if (m_localVideoWidget) {
+            m_camera->setViewfinder(m_localVideoWidget);
+        }
     }
 }
 
@@ -628,22 +654,21 @@ void AudioVideoEngine::setupLocalAudio()
         }
     }
 
-    // Setup audio format
-    QAudioFormat format;
-    format.setSampleRate(m_settings.audioSampleRate);
-    format.setChannelCount(2);
-    format.setSampleSize(16);
-    format.setCodec("audio/pcm");
-    format.setByteOrder(QAudioFormat::LittleEndian);
-    format.setSampleType(QAudioFormat::SignedInt);
+    // Setup audio input format (prefer mono; fallback to nearest supported)
+    QAudioFormat inputFormat;
+    inputFormat.setSampleRate(m_settings.audioSampleRate);
+    inputFormat.setChannelCount(1);
+    inputFormat.setSampleSize(16);
+    inputFormat.setCodec("audio/pcm");
+    inputFormat.setByteOrder(QAudioFormat::LittleEndian);
+    inputFormat.setSampleType(QAudioFormat::SignedInt);
 
-    // Create audio input/output
+    // Create audio input only; defer output creation until needed
     if (!inputDevice.isNull()) {
-        m_audioInput = new QAudioInput(inputDevice, format, this);
-    }
-
-    if (!outputDevice.isNull()) {
-        m_audioOutput = new QAudioOutput(outputDevice, format, this);
+        if (!inputDevice.isFormatSupported(inputFormat)) {
+            inputFormat = inputDevice.nearestFormat(inputFormat);
+        }
+        m_audioInput = new QAudioInput(inputDevice, inputFormat, this);
     }
 }
 

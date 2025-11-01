@@ -193,6 +193,9 @@ private:
     bool m_autoConnectAudio;
     bool m_enableCameraOnJoin;
     bool m_unmuteMicOnJoin;
+
+    // Internal flags to control lifecycle
+    bool m_peerInitialized = false;
 };
 
 #endif // MEETINGMANAGER_H

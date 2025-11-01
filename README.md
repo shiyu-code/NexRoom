@@ -80,6 +80,63 @@ AudioVideoEngine   PeerConnectionManager   NetworkManager
 MeetingWindow      MeetingWindow      Signaling Server
 ```
 
+### 信令时序图（Mermaid）
+
+```mermaid
+sequenceDiagram
+  participant UI as UI
+  participant MM as MeetingManager
+  participant PCM as PeerConnectionManager
+  participant NM as NetworkManager
+  participant SS as Signaling Server
+  participant RP as Remote Peer
+
+  UI->>MM: 加入会议
+  MM->>PCM: 创建本地 PeerConnection
+  PCM-->>MM: localOfferReady(SDP)
+  MM->>NM: sendOffer(SDP)
+  NM->>SS: offer(roomId, SDP)
+  SS-->>RP: offer(roomId, SDP)
+
+  RP-->>SS: answer(roomId, SDP)
+  SS-->>NM: answer(roomId, SDP)
+  NM-->>MM: onRemoteAnswer(SDP)
+  MM-->>PCM: setRemoteAnswer(SDP)
+
+  PCM-->>MM: localIceCandidate(candidate)
+  MM-->>NM: sendIce(candidate)
+  NM-->>SS: ice(roomId, candidate)
+  SS-->>RP: ice(roomId, candidate)
+
+  RP-->>SS: ice(roomId, candidate)
+  SS-->>NM: ice(roomId, candidate)
+  NM-->>MM: onRemoteIce(candidate)
+  MM-->>PCM: addRemoteIce(candidate)
+```
+
+### 兼容版架构图（纯平面，无子图）
+
+```mermaid
+graph TD
+  A[MainWindow] --> E[MeetingManager]
+  B[MeetingWindow] --> E
+  C[JoinMeetingDialog] --> E
+  D[SettingsDialog] --> E
+
+  E --> F[AudioVideoEngine]
+  E --> G[PeerConnectionManager - Native]
+  E --> H[NetworkManager]
+
+  F --> B
+  G --> B
+
+  H --> I[Signaling Server]
+  I --> H
+
+  G --> E
+  E --> H
+```
+
 ### 核心模块职责
 - UI 层（`src/ui`）
   - `MainWindow`/`MeetingWindow`/`SettingsDialog` 等界面组件与交互逻辑。
@@ -181,3 +238,17 @@ $env:QT_LOGGING_RULES='qt.qpa.*=true'
 
 ---
 如需二次开发或接入自有后端，可从 `src/core/MeetingManager.*` 与 `src/media/*` 扩展，并在 `MainWindow::setupConnections()` 中追加信号/槽对接。
+
+## 运行指南（统一运行目录）
+
+- 构建后，二进制会部署到统一的 `run` 目录：
+  - MSVC：`run/msvc/<配置>`（例如 `run/msvc/Debug`）
+  - MinGW：`run/mingw`
+- 为简化启动和调试插件加载，提供了脚本：
+  - 启动 MSVC Debug：`powershell -ExecutionPolicy Bypass -File scripts/run-msvc-debug.ps1`
+  - 启动 MinGW Debug：`powershell -ExecutionPolicy Bypass -File scripts/run-mingw-debug.ps1`
+  - 如需输出 Qt 插件加载日志，加入 `-PluginDebug` 参数，例如：
+    - `powershell -ExecutionPolicy Bypass -File scripts/run-msvc-debug.ps1 -PluginDebug`
+    - `powershell -ExecutionPolicy Bypass -File scripts/run-mingw-debug.ps1 -PluginDebug`
+
+说明：不同工具链的 Qt 运行库不可混用，统一目录采用“按工具链分隔”的布局以避免崩溃或不兼容。
