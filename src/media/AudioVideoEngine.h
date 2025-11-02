@@ -94,6 +94,9 @@ public:
     void stopScreenShare();
     bool isScreenSharing() const;
 
+    // Hardware initialization hooks
+    void initializeAudioHardware();
+
     // Audio level monitoring
     void startAudioLevelMonitoring();
     void stopAudioLevelMonitoring();

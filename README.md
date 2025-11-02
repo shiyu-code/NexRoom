@@ -19,6 +19,9 @@
 - UI 框架：主页入口、会议窗口（视频区 + 聊天侧栏 + 控制栏）、设置对话框（主题/设备/网络）。
 - 主题与托盘：浅色/深色/系统主题切换；最小化到托盘与托盘菜单。
 
+## 效果展示
+![头像](resources/主界面效果.png)
+
 ## 架构概览
 
 ```mermaid
@@ -192,6 +195,31 @@ cmake --build build-msvc-x64 --config Release
 
 注：若使用 MinGW，请改用 `-G "MinGW Makefiles"` 并以 `mingw32-make` 构建。
 
+### 4) macOS 构建与运行（Clang + Qt5）
+前置条件：
+- 安装 Xcode 命令行工具
+- 安装 Qt 5.15（官方安装器或 Homebrew）
+
+方式一：使用脚本
+```
+chmod +x scripts/run-macos-debug.sh
+./scripts/run-macos-debug.sh
+```
+
+方式二：手动构建
+```
+mkdir -p build-macos && cd build-macos
+cmake -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug ..
+cmake --build . -- -j8
+macdeployqt NexRoom.app -verbose=2
+open NexRoom.app
+```
+
+说明：
+- `Info.plist` 已声明麦克风与摄像头权限（`NSMicrophoneUsageDescription`、`NSCameraUsageDescription`）。
+- 构建后若找到 `macdeployqt`，会自动将 Qt 框架与插件部署到 `.app` 包内。
+- 若通过 Homebrew 安装 Qt，请确保 `macdeployqt` 在 PATH（如 `/opt/homebrew/opt/qt@5/bin`）。
+
 ### 3) 启动信令服务器（本地联调）
 ```
 cd server
@@ -200,7 +228,7 @@ npm start
 ```
 默认监听 `ws://localhost:12345`。
 
-### 4) 运行客户端
+### 5) 运行客户端
 - 在“设置”中确认信令服务器地址；
 - 启动两个客户端实例，用相同会议 ID 创建/加入会议，验证信令往返；
 - 当前不具备真实媒体传输，远端画面为占位（桩实现）。

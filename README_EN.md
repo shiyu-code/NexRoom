@@ -62,6 +62,31 @@ mingw32-make
 ```
 Tip: If you see `Permission denied` during link, make sure `NexRoom.exe` is not running.
 
+## Build & Run (macOS + Clang)
+Requirements:
+- Xcode command line tools
+- Qt 5.15 (installed via official installer or Homebrew)
+
+Option A: Use the helper script
+```
+chmod +x scripts/run-macos-debug.sh
+./scripts/run-macos-debug.sh
+```
+
+Option B: Manual steps
+```
+mkdir -p build-macos && cd build-macos
+cmake -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug ..
+cmake --build . -- -j8
+macdeployqt NexRoom.app -verbose=2
+open NexRoom.app
+```
+
+Notes:
+- Microphone/camera permissions are declared in `Info.plist` via `NSMicrophoneUsageDescription` and `NSCameraUsageDescription`.
+- The build runs `macdeployqt` after build (if found) to copy Qt frameworks/plugins into the `.app` bundle.
+- If Qt is installed via Homebrew, ensure `macdeployqt` is on PATH (e.g., `/opt/homebrew/opt/qt@5/bin`).
+
 ## Usage
 - Start at the Home page and choose an action.
 - Open Settings to configure theme, tray behavior, A/V, and network settings.

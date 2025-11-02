@@ -225,6 +225,17 @@ if(APPLE)
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/Info.plist
     )
+
+    # Deploy Qt frameworks and plugins into the .app bundle
+    find_program(MACDEPLOYQT_EXECUTABLE macdeployqt HINTS ${Qt5_DIR}/../../../bin /usr/local/opt/qt5/bin /usr/local/opt/qt/bin /opt/homebrew/opt/qt@5/bin /opt/homebrew/opt/qt/bin)
+    if(MACDEPLOYQT_EXECUTABLE)
+        add_custom_command(TARGET NexRoom POST_BUILD
+            COMMAND ${MACDEPLOYQT_EXECUTABLE} $<TARGET_BUNDLE_DIR:NexRoom> -verbose=2
+            COMMENT "Deploying Qt frameworks/plugins into NexRoom.app"
+        )
+    else()
+        message(WARNING "macdeployqt not found. Please ensure Qt5 is installed and available in PATH for macOS deployment.")
+    endif()
 endif()
 
 # Install configuration

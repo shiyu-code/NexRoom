@@ -412,6 +412,12 @@ int AudioVideoEngine::getLocalAudioLevel() const
     return m_localAudioLevel;
 }
 
+void AudioVideoEngine::initializeAudioHardware()
+{
+    // Prepare audio input/output device objects without starting capture
+    setupLocalAudio();
+}
+
 namespace {
 class SineWaveGenerator : public QIODevice {
 public:

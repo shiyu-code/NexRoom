@@ -360,6 +360,8 @@ QString MeetingManager::createQuickMeeting()
     // 初始化并按偏好启动/停止本地音视频
     if (m_audioVideoEngine) {
         m_audioVideoEngine->initialize();
+        // 入会时明确初始化音频设备对象，用于真实采集所需的硬件准备
+    m_audioVideoEngine->initializeAudioHardware();
         if (m_autoConnectAudio) {
             m_audioVideoEngine->startLocalAudio();
         } else {
@@ -489,6 +491,8 @@ bool MeetingManager::joinMeeting(const QString &meetingId, const QString &passwo
     // Ensure engine is initialized, then start/stop audio/video according to preferences
     if (m_audioVideoEngine) {
         m_audioVideoEngine->initialize();
+        // 入会时明确初始化音频设备对象，用于真实采集所需的硬件准备
+        m_audioVideoEngine->initializeAudioHardware();
         if (m_autoConnectAudio) {
             m_audioVideoEngine->startLocalAudio();
         } else {
